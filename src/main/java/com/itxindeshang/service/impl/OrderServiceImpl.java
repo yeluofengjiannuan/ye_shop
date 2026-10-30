@@ -7,7 +7,6 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.itxindeshang.common.exception.BusinessException;
 import com.itxindeshang.common.generator.SnowflakeIdGenerator;
 import com.itxindeshang.common.mapstruct.CopyMapper;
 import com.itxindeshang.common.result.Result;
@@ -381,6 +380,12 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
      */
     private void calculateOrderAmount(OrderContext context) {
 
+        // 运费以服务端计算为准：缺失按 0 处理，负数直接拒绝
+        BigDecimal freight = Optional.ofNullable(context.getOrderDTO().getFreight()).orElse(BigDecimal.ZERO);
+        if (freight.signum() < 0) {
+            throw ResultCode.PARAM_INVALID.exception("运费不能为负", "freight=" + freight);
+        }
+
         List<OrderItemDTO> itemDTOs = context.getOrderDTO().getOrderItems();
         Map<Long, ProductSpecVO> specMap = context.getSpecMap();
         // --- 优化开始 ---
@@ -416,9 +421,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             order.setOrderNo(snowflakeIdGenerator.generateOrderNo());
             order.setUserId(Long.valueOf(BaseContext.getUserId()));
             order.setTotalGoodsAmount(totalGoodsAmount);
+            // 运费以服务端计算结果为准
+            order.setFreight(freight);
             // 优惠券相关金额设为0
             order.setCouponDiscountAmount(BigDecimal.ZERO);
-            order.setTotalAmount(totalGoodsAmount.add(order.getFreight()));
+            order.setTotalAmount(totalGoodsAmount.add(freight));
             context.setOrder(order);
             return;
         }
@@ -457,8 +464,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         Order order = copyMapper.orderDTOAndAddressToOrder(context.getOrderDTO(), context.getAddress());
         order.setOrderItems(orderItems);
         order.setTotalGoodsAmount(totalGoodsAmount);
+        order.setFreight(freight);
         order.setCouponDiscountAmount(couponDiscount);
-        order.setTotalAmount(totalGoodsAmount.add(order.getFreight()).subtract(couponDiscount));
+        order.setTotalAmount(totalGoodsAmount.add(freight).subtract(couponDiscount));
         order.setOrderNo(snowflakeIdGenerator.generateOrderNo());
         order.setUserId(Long.valueOf(BaseContext.getUserId()));
 
