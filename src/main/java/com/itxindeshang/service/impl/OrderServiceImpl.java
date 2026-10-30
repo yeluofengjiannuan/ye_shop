@@ -243,7 +243,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         if (orderDTO.getCouponUserId()!=null) {
             // 1.2 处理优惠券
             CouponUser couponUser = couponUserService.getById(orderDTO.getCouponUserId());
-            if (couponUser == null) {
+            // 归属校验：不存在与不属于当前用户统一返回同一错误码，避免枚举他人券 ID
+            if (couponUser == null
+                    || !Objects.equals(couponUser.getUserId(), Long.valueOf(BaseContext.getUserId()))) {
 //                context.setFail("优惠券不存在");
 //                return context;
                 throw ResultCode.ORDER_COUPON_NOT_FOUND.exception();
@@ -254,6 +256,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 //                return context;
                 throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
             }
+            // 用户券有效期：expireTime 为空视为不过期（历史数据），否则必须严格晚于当前时间
+            if (couponUser.getExpireTime() != null
+                    && !couponUser.getExpireTime().isAfter(LocalDateTime.now())) {
+                throw ResultCode.COUPON_EXPIRED.exception();
+            }
             // 这里只做读取，不做更新（更新放到 validate 阶段）
             context.setCouponUser(couponUser);
             Coupon coupon = RedisConnector.getHashObject(RedisKeyGenerator.couponDetail(couponUser.getCouponId()), Coupon.class);
@@ -262,6 +269,14 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 //                return context;
                 throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
 
+            }
+            // 活动窗口：固定时间券可能配置 validStart / validEnd
+            LocalDateTime now = LocalDateTime.now();
+            if (coupon.getValidStart() != null && now.isBefore(coupon.getValidStart())) {
+                throw ResultCode.ACTIVITY_NOT_STARTED.exception();
+            }
+            if (coupon.getValidEnd() != null && now.isAfter(coupon.getValidEnd())) {
+                throw ResultCode.ACTIVITY_ENDED.exception();
             }
             context.setCoupon(coupon);
             //1.4校验优惠券是否能覆盖商品
@@ -368,6 +383,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                     .setSql("unused_count = unused_count - 1")
                     .setSql("locked_count = locked_count + 1")
                     .eq(CouponUser::getId, cu.getId())
+                    .gt(CouponUser::getUnusedCount, 0)   // 余量条件下推到 SQL，避免并发扣成负数
                     .update();
             if (!updated) {
                 throw ResultCode.ORDER_COUPON_LOCK_FAILED.exception();
