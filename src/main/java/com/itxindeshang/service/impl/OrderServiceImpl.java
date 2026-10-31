@@ -489,8 +489,12 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         order.setOrderItems(orderItems);
         order.setTotalGoodsAmount(totalGoodsAmount);
         order.setFreight(freight);
-        order.setCouponDiscountAmount(couponDiscount);
-        order.setTotalAmount(totalGoodsAmount.add(freight).subtract(couponDiscount));
+        // 以明细实际分摊到的优惠为准，保证 sum(payAmount)+freight = totalAmount
+        BigDecimal allocatedDiscount = orderItems.stream()
+                .map(OrderItem::getDiscountAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        order.setCouponDiscountAmount(allocatedDiscount);
+        order.setTotalAmount(totalGoodsAmount.add(freight).subtract(allocatedDiscount));
         order.setOrderNo(snowflakeIdGenerator.generateOrderNo());
         order.setUserId(Long.valueOf(BaseContext.getUserId()));
 
@@ -576,32 +580,35 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         if (totalGoodsAmount.compareTo(BigDecimal.ZERO) == 0) {
             return;
         }
-        BigDecimal allocatedSum = BigDecimal.ZERO;
 
+        // 1. 先按比例向下取整到分
+        List<BigDecimal> shares = new ArrayList<>(items.size());
+        BigDecimal allocatedSum = BigDecimal.ZERO;
+        for (OrderItem item : items) {
+            BigDecimal share = totalDiscount
+                    .multiply(item.getSubtotal())
+                    .divide(totalGoodsAmount, 2, RoundingMode.DOWN);
+            shares.add(share);
+            allocatedSum = allocatedSum.add(share);
+        }
+        // 2. 把取整剩下的零头补回去，每项最多补到自己的小计为止
+        //    这样 sum(shares) 恒等于 totalDiscount，且不会出现负的 payAmount
+        BigDecimal remainder = totalDiscount.subtract(allocatedSum);
+        for (int i = 0; i < items.size() && remainder.signum() > 0; i++) {
+            BigDecimal room = items.get(i).getSubtotal().subtract(shares.get(i));
+            if (room.signum() <= 0) {
+                continue;
+            }
+            BigDecimal add = room.min(remainder);
+            shares.set(i, shares.get(i).add(add));
+            remainder = remainder.subtract(add);
+        }
+
+        // 3. 写回明细
         for (int i = 0; i < items.size(); i++) {
             OrderItem item = items.get(i);
-            BigDecimal itemSubtotal = item.getSubtotal();
-            BigDecimal itemDiscount;
-
-            if (i == items.size() - 1) {
-                // 最后一项兜底，保证总和精确
-                itemDiscount = totalDiscount.subtract(allocatedSum);
-                // 兜底项的优惠不能超过它自己的小计
-                if (itemDiscount.compareTo(itemSubtotal) > 0) {
-                    itemDiscount = itemSubtotal;
-                }
-            } else {
-                // 按比例分摊，向下取整
-                itemDiscount = totalDiscount
-                        .multiply(itemSubtotal)
-                        .divide(totalGoodsAmount, 2, RoundingMode.DOWN);
-            }
-
-            // 写入 OrderItem
-            item.setDiscountAmount(itemDiscount);
-            item.setPayAmount(itemSubtotal.subtract(itemDiscount));
-
-            allocatedSum = allocatedSum.add(itemDiscount);
+            item.setDiscountAmount(shares.get(i));
+            item.setPayAmount(item.getSubtotal().subtract(shares.get(i)));
         }
     }
 
