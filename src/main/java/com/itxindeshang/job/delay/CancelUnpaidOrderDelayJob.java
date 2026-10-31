@@ -1,12 +1,13 @@
 package com.itxindeshang.job.delay;
 
-import com.itxindeshang.context.BaseContext;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.itxindeshang.infrastructure.mq.utils.MqProducerUtils;
 import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
 import com.itxindeshang.infrastructure.redis.connect.StringRedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
 import com.itxindeshang.infrastructure.redis.properties.RedisCacheTtlProperties;
 import com.itxindeshang.mapper.OrderMapper;
+import com.itxindeshang.pojo.entity.Order;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -104,6 +105,13 @@ public class CancelUnpaidOrderDelayJob implements DisposableBean {
     public void cancelOrder(String orderNo, String reason) {
         // 1. 先移除延迟队列任务（防止重复触发）
         delayedQueue.remove(orderNo);
+        // 超时取消跑在后台线程，没有登录上下文，用户信息必须从订单本身取
+        Order order = orderMapper.selectOne(
+                new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
+        if (order == null) {
+            log.warn("订单 {} 不存在，跳过取消", orderNo);
+            return;
+        }
         boolean isSuccess = orderMapper.cancelOrderCommon(orderNo, reason);
         if (!isSuccess) {
 //            log.warn("订单取消失败，orderNo: {}，reason: {}", orderNo, reason);
@@ -112,8 +120,7 @@ public class CancelUnpaidOrderDelayJob implements DisposableBean {
         }
         // 删除 Redis 缓存
         RedisConnector.delete(RedisKeyGenerator.orderKey(orderNo));
-        String userId = BaseContext.getUserId();
-        String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
+        String userOrderKey = RedisKeyGenerator.userOrderKey(String.valueOf(order.getUserId()));
         StringRedisConnector.delete(userOrderKey);
         // 发送 MQ 消息，触发库存恢复等后续逻辑
         mqProducerUtils.sendOrderCancelMessage(orderNo);
