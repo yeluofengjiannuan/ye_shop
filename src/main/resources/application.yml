@@ -15,6 +15,13 @@ spring:
     url: jdbc:mysql://localhost:3306/ye_shop?serverTimezone=UTC&useUnicode=true&characterEncoding=utf8&allowPublicKeyRetrieval=true&useSSL=false&allowMultiQueries=true&rewriteBatchedStatements=true
     username: ${spring.datasource.username:your_mysql_username_placeholder} # 敏感信息，dev配置中覆盖
     password: ${spring.datasource.password:your_mysql_password_placeholder} # 敏感信息，dev配置中覆盖
+    hikari:
+      pool-name: YeShopHikariPool
+      maximum-pool-size: 20      # 连接池上限，直接决定下单链路的并发上限
+      minimum-idle: 5
+      connection-timeout: 3000   # 拿不到连接最多等 3s，快速失败而不是把 Tomcat 线程拖死
+      idle-timeout: 600000
+      max-lifetime: 1800000
   mvc:
     pathmatch:
       matching-strategy: ant_path_matcher
@@ -43,7 +50,7 @@ mybatis-plus:
       logic-not-delete-value: 0
   configuration:
     map-underscore-to-camel-case: true #驼峰
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl #日志，TODO：后续可能需要关闭
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl # 走 slf4j，默认 INFO 不打印 SQL；调 SQL 时加 logging.level.com.itxindeshang.mapper=debug
     default-enum-type-handler: com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler  # 开启枚举自动转换
 rocketmq:
   name-server: 192.168.100.128:9876 # 你的服务器IP
@@ -77,3 +84,12 @@ shiro:
 
 netty:
   port: 8888
+
+server:
+  tomcat:
+    threads:
+      max: 200          # 工作线程上限（默认 200，显式写出来方便压测时调）
+      min-spare: 20
+    accept-count: 200   # 工作线程满后允许排队的连接数
+    max-connections: 8192
+
