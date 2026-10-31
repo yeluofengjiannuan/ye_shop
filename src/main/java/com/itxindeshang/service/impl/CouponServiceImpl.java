@@ -254,6 +254,16 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
+     * 领券失败回滚脚本：用户出集合 + 已领数量减回去 + pending 减 1，三步原子完成
+     */
+    private static final DefaultRedisScript<Long> COUPON_ROLLBACK_SCRIPT = new DefaultRedisScript<>("""
+            redis.call('srem', KEYS[1], ARGV[1])
+            redis.call('decrby', KEYS[2], ARGV[2])
+            redis.call('decr', KEYS[3])
+            return 1
+            """, Long.class);
+
+    /**
      * 用户领取优惠券
      * @param quantity 前端拿到coupon的perUserQty字段
      * @param couponId 优惠券Id
@@ -513,12 +523,17 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
      * MQ发送失败时回滚Redis
      */
     private void rollbackRedis(Long couponId, Long userId, Integer perUserQty) {
+        String receivedKey = RedisKeyGenerator.couponReceivedKey(couponId);
+        String receiveQtyKey = RedisKeyGenerator.couponReceiveQtyKey(couponId);
         String pendingKey = RedisKeyGenerator.couponPendingKey(couponId);
         try {
-            String receivedKey = RedisKeyGenerator.couponReceivedKey(couponId);
-            stringRedisTemplate.opsForValue().increment(receivedKey, perUserQty);
-            stringRedisTemplate.opsForSet().remove(receivedKey, String.valueOf(userId));
-            stringRedisTemplate.opsForValue().increment(pendingKey, -1);
+            // 用一段脚本保证三步同进同退：receivedKey 是 Set，不能对它做 INCR
+            stringRedisTemplate.execute(
+                    COUPON_ROLLBACK_SCRIPT,
+                    Arrays.asList(receivedKey, receiveQtyKey, pendingKey),
+                    String.valueOf(userId),
+                    String.valueOf(perUserQty)
+            );
         } catch (Exception e) {
             log.error("Redis回滚失败, couponId={}, userId={}", couponId, userId, e);
         }
