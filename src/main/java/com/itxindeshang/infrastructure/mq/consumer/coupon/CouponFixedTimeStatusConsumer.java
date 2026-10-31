@@ -36,8 +36,8 @@ public class CouponFixedTimeStatusConsumer implements RocketMQListener<Long> {
             log.info("过期更新status:couponId：{}",couponId);
             couponService.lambdaUpdate().set(Coupon::getStatus,3).eq(Coupon::getId,couponId).update();
             log.info("过期更新数据库couponId:{}",couponId);
-            couponUserService.lambdaUpdate().set(CouponUser::getUnusedCount,0)
-                    .setSql("expired_count = expired_count + unused_count")
+            couponUserService.lambdaUpdate()
+                    .setSql("expired_count = expired_count + unused_count, unused_count = 0")
                     .eq(CouponUser::getCouponId,couponId)
                     .update();
 

@@ -736,7 +736,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                         continue;
                     }
                     couponUserList.forEach(couponUser -> {
-                        Long couponUserId = couponUser.getCouponId();
+                        Long couponUserId = couponUser.getId();
                         LocalDateTime now = LocalDateTime.now();
                         LocalDateTime end = couponUser.getExpireTime();
                         if (now.isBefore(end)) {
@@ -755,7 +755,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
      * @param couponUser 用户持有的优惠券
      */
     private void updateCouponUserRedisCache(CouponUser couponUser) {
-        Long couponUserId = couponUser.getCouponId();
+        Long couponUserId = couponUser.getId();
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime end = couponUser.getExpireTime();
         if (now.isBefore(end)) {
@@ -789,8 +789,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
             lambdaUpdate().set(Coupon::getStatus, 1).eq(Coupon::getId,couponId).update();
             if (CouponStatusEnum.OFF_SHELF.equals(coupon.getStatus())) {
                 couponUserService.lambdaUpdate()
-                        .set(CouponUser::getInvalidatedCount,0)
-                        .setSql("unused_count = unused_count+invalidated_count ")
+                        .setSql("unused_count = unused_count + invalidated_count, invalidated_count = 0")
                         .eq(CouponUser::getCouponId,couponId)
                         .update();
             }
@@ -848,8 +847,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
             lambdaUpdate().set(Coupon::getStatus,2).eq(Coupon::getId,couponId).update();
             //先设置为作废，在活动能开启的情况下设置为
             couponUserService.lambdaUpdate()
-                    .set(CouponUser::getUnusedCount,0)
-                    .setSql("invalidated_count = invalidated_count+unused_count ")
+                    .setSql("invalidated_count = invalidated_count + unused_count, unused_count = 0")
                     .eq(CouponUser::getCouponId,couponId)
                     .update();
         }

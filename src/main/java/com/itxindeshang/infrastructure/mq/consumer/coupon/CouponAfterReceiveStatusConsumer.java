@@ -27,8 +27,7 @@ public class CouponAfterReceiveStatusConsumer implements RocketMQListener<Long> 
     @Override
     public void onMessage(Long couponUserId) {
         couponUserService.lambdaUpdate()
-                .set(CouponUser:: getUnusedCount,0)
-                .setSql("expired_count = expired_count + unused_count")
+                .setSql("expired_count = expired_count + unused_count, unused_count = 0")
                 .eq(CouponUser::getId,couponUserId)
                 .update();
     }
