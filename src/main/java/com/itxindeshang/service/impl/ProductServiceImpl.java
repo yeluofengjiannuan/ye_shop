@@ -539,6 +539,10 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
              productSpecList =product.getSpecList();
         } else{
             product = productMapper.selectByProductId(productId);
+            // 商品不存在或已下架：直接返回业务错误，不要把 null 写进缓存
+            if (product == null) {
+                throw ResultCode.PRODUCT_NOT_FOUND.exception();
+            }
             //写入缓存
             RedisConnector.setHashObject(key, product);
             productSpecList = product.getSpecList();
