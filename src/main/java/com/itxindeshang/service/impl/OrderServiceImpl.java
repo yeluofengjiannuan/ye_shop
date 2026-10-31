@@ -142,7 +142,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
      */
     @Override
     public Result<?> cancelOrder(String orderNo, String cancelReason) {
-        Order order = lambdaQuery().eq(Order::getOrderNo, orderNo).one();
+        // 归属校验：只能取消自己的订单；越权与不存在统一返回 6001，避免枚举订单号
+        Order order = lambdaQuery()
+                .eq(Order::getOrderNo, orderNo)
+                .eq(Order::getUserId, Long.valueOf(BaseContext.getUserId()))
+                .one();
         if (order == null) {
 //            return Result.error(MessageConstant.ORDER_NOT_EXIST);
             throw ResultCode.ORDER_NOT_EXIST.exception();
@@ -205,7 +209,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
      */
     @Override
     public Result<OrderWithItemVO> getOrderDesc(String orderNo) {
-        Order order = lambdaQuery().eq(Order::getOrderNo, orderNo).one();
+        // 归属校验：只能查看自己的订单
+        Order order = lambdaQuery()
+                .eq(Order::getOrderNo, orderNo)
+                .eq(Order::getUserId, Long.valueOf(BaseContext.getUserId()))
+                .one();
         if (order == null) {
 //            return Result.error(MessageConstant.ORDER_NOT_EXIST);
             throw ResultCode.ORDER_NOT_EXIST.exception();
