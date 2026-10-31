@@ -397,21 +397,13 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         String pendingKey = RedisKeyGenerator.couponPendingKey(couponId);
 
         try {
-            // 1. DB 累加已领取数量0
-            boolean isSuccess = lambdaUpdate()
-                    .setSql("receive_qty = receive_qty + " + quantity)
-                    .eq(Coupon::getId, couponId)
-                    .update();
-            if (!isSuccess) {
-                throw ResultCode.ASYNC_SAVE_FAILED.exception();
-            }
             Coupon coupon = getById(couponId);
-            LocalDateTime expireTime;
-            if (coupon.getValidMode() == 1) {
-                expireTime = coupon.getValidEnd();
-            } else {
-                expireTime = LocalDateTime.now().plusDays(coupon.getValidDays());
+            if (coupon == null) {
+                throw ResultCode.COUPON_NOT_FOUND.exception();
             }
+            LocalDateTime expireTime = CouponValidModeEnum.FIXED_TIME.getCode().equals(coupon.getValidMode())
+                    ? coupon.getValidEnd()
+                    : LocalDateTime.now().plusDays(coupon.getValidDays());
             CouponUser couponUser = CouponUser.builder()
                     .userId(userId)
                     .couponId(couponId)
@@ -424,15 +416,26 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                     .refundedCount(0)
                     .expireTime(expireTime) //补全过期时间
                     .build();
-            // 2. 插入用户领取记录（唯一索引兜底幂等）
+
+            // 1. 先落用户领券记录：唯一索引 uk_user_coupon 就是幂等闸门
             try {
                 couponUserMapper.insert(couponUser);
             } catch (DuplicateKeyException e) {
-                log.warn("用户已领取过, couponId={}, userId={}, 跳过插入", couponId, userId);
+                // 重复投递说明已经处理过，不能再累加 receive_qty，也不能再动 pending
+                log.info("领券消息重复，已跳过, couponId={}, userId={}", couponId, userId);
+                return;
             }
-            //过期加入redis维护
-            // 3. Redis pendingKey -1
-            if (coupon.getValidMode().equals( CouponValidModeEnum.AFTER_RECEIVE.getCode())) {
+
+            // 2. 插入成功后再累加已领取数量（与 insert 同一事务，失败一起回滚）
+            boolean isSuccess = lambdaUpdate()
+                    .setSql("receive_qty = receive_qty + " + quantity)
+                    .eq(Coupon::getId, couponId)
+                    .update();
+            if (!isSuccess) {
+                throw ResultCode.ASYNC_SAVE_FAILED.exception();
+            }
+            // 3. 过期加入 redis 维护，最后 pendingKey -1
+            if (CouponValidModeEnum.AFTER_RECEIVE.getCode().equals(coupon.getValidMode())) {
                 updateCouponUserRedisCache(couponUser);
             }
             stringRedisTemplate.opsForValue().increment(pendingKey, -1);
