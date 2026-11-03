@@ -129,13 +129,11 @@ public class CouponUseStatusChangeListener {
         if (zSetKey.equals(RedisKeyGenerator.couponFixedTimeUnBeginZSet())) {
             String couponDetailListKey = RedisKeyGenerator.couponDetail(couponId);
             Coupon coupon = RedisConnector.getHashObject(couponDetailListKey, Coupon.class);
-            if (coupon == null) {
-                String key = RedisKeyGenerator.couponFixedTimeUnBeginZSet();
-                RedisConnector.opsForZSet().remove(key,couponId);
+            if (coupon == null || coupon.getValidEnd() == null) {
+                // 数据不完整无法排下一个状态，直接返回，由 loopListen 统一移除
+                log.error("优惠券数据不完整，跳过: couponId={}", couponId);
                 return;
             }
-            String key = RedisKeyGenerator.couponFixedTimeUnBeginZSet();
-            RedisConnector.opsForZSet().remove(key,couponId);
             //这时候优惠券允许使用
             String zsetKey =RedisKeyGenerator.couponFixedTimeInProgressZSet();
             long endTimestamp = coupon.getValidEnd().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
@@ -145,9 +143,7 @@ public class CouponUseStatusChangeListener {
 
         //固定时间优惠券 未用->已过期
         if (zSetKey.equals(RedisKeyGenerator.couponFixedTimeInProgressZSet())) {
-            //删除，处理库
-            String key = RedisKeyGenerator.couponFixedTimeInProgressZSet();
-            RedisConnector.opsForZSet().remove(key,couponId);
+            //删除缓存，库由 MQ 消费者处理
             //重建活动列表
             RedisConnector.delete(RedisKeyGenerator.couponActivity());
             //删除detail
@@ -164,8 +160,6 @@ public class CouponUseStatusChangeListener {
         }
         // 领券后 N 天优惠券 未用->过期
         if (zSetKey.equals(RedisKeyGenerator.couponAfterReceiveTimeInProgressZSet())) {
-            zSetKey = RedisKeyGenerator.couponAfterReceiveTimeInProgressZSet();
-            RedisConnector.opsForZSet().remove(zSetKey,couponUserId);
             rocketMQTemplate.convertAndSend(MqCouponConstant.TOPIC_COUPON+":"+MqCouponConstant.TAG_AFTER_RECEIVE,couponUserId);
             return;
         }
@@ -176,18 +170,13 @@ public class CouponUseStatusChangeListener {
             String couponDetailListKey = RedisKeyGenerator.couponDetail(couponId);
             Coupon coupon = RedisConnector.getHashObject(couponDetailListKey, Coupon.class);
             if (coupon == null) {
-                // 这里处理的是 couponActivityUnBeginZSet 的任务，必须删自己这个 ZSet
-                String key = RedisKeyGenerator.couponActivityUnBeginZSet();
+                // 数据不完整无法预热，直接返回，由 loopListen 统一移除
                 //FIXME：我也不知道什么情况会==null
-                RedisConnector.opsForZSet().remove(key,couponId);
                 return;
             }
             //上线活动预热,清空couponActivity后续查询会自己填充的
             String couponActivity = RedisKeyGenerator.couponActivity();
             RedisConnector.delete(couponActivity);
-            //清除zSet存的couponId
-            String couponActivityUnBeginZSetKey = RedisKeyGenerator.couponActivityUnBeginZSet();
-            RedisConnector.opsForZSet().remove(couponActivityUnBeginZSetKey, couponId);
             //预热缓存库存
             String stockKey = RedisKeyGenerator.couponStockKey(couponId);
             RedisConnector.opsForValue().set(stockKey, coupon.getTotalQty());
