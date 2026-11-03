@@ -86,8 +86,10 @@ public class CouponUseStatusChangeListener {
                 Set<Object> taskSet = RedisConnector.opsForZSet()
                         .rangeByScore(zSetKey, 0, now, 0, 1);
                 if (Objects.isNull(taskSet) || taskSet.isEmpty()) {
-                    sleep(50);//好像是线程罪魁祸首，我的mq来不及处理数据的元凶
-//                    sleep(1000);
+                    // 没有到期任务时降低轮询频率：4 个监听线程共用同一个 Redis，
+                    // 50ms 会让空闲期产生约 250 次/秒的 Redis 调用（lock + zrange + unlock）。
+                    // 过期最多延迟 500ms，对优惠券业务可以接受。
+                    sleep(500);
                     continue;
                 }
                 Object taskObj = taskSet.toArray()[0];
