@@ -187,6 +187,22 @@ public class RedisKeyGenerator {
     }
 
     /**
+     * couponTaskRetryKey
+     * coupon: + delay:task:retry (hash: zSetKey|taskId -> 重试次数)
+     */
+    public static String couponTaskRetryKey() {
+        return RedisConstant.PREFIX_COUPON + "delay:task:retry";
+    }
+
+    /**
+     * couponTaskDeadLetterZSet
+     * coupon: + delay:task:dead (zSet: zSetKey|taskId -> 失败时间)
+     */
+    public static String couponTaskDeadLetterZSet() {
+        return RedisConstant.PREFIX_COUPON + "delay:task:dead";
+    }
+
+    /**
      * couponUserList
      * coupon:+user:+list:+{userId}
      */

@@ -2,6 +2,7 @@ package com.itxindeshang.job.delay;
 
 import com.itxindeshang.infrastructure.mq.constant.coupon.MqCouponConstant;
 import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
+import com.itxindeshang.infrastructure.redis.connect.StringRedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
 import com.itxindeshang.pojo.entity.Coupon;
 import jakarta.annotation.PreDestroy;
@@ -42,6 +43,10 @@ public class CouponUseStatusChangeListener {
 
     private volatile boolean running = true;
 
+    // 同一条任务最多失败几次，超过后移入死信集合，避免毒任务一直堵在队头
+    //死信目前没设计重试，只能人工处理
+    private static final int MAX_RETRY_TIMES = 5;
+
 
     /**
      * 项目启动自动开启监听线程
@@ -63,6 +68,7 @@ public class CouponUseStatusChangeListener {
     private void loopListen(String zSetKey) {
         while (running) {
             RLock lock = null;
+            Long currentTaskId = null;
             try {
                 // 1. 获取分布式锁，保证集群环境下同一个 ZSet 只有一个线程在跑
                 // 不指定 leaseTime：交给 Redisson 看门狗每 10 秒续期一次，
@@ -86,9 +92,8 @@ public class CouponUseStatusChangeListener {
                 }
                 Object taskObj = taskSet.toArray()[0];
                 String taskId = taskObj.toString();
-                Long taskIdLong;
                 try {
-                    taskIdLong = Long.valueOf(taskId);
+                    currentTaskId = Long.valueOf(taskId);
                 } catch (NumberFormatException e) {
                     // 脏数据：不是数字的成员永远无法解析，用原对象移除，避免死循环
                     log.error("延迟任务 id 非法，移除: {}", taskId);
@@ -96,11 +101,12 @@ public class CouponUseStatusChangeListener {
                     continue;
                 }
                 // 4. 执行具体的业务过期逻辑（移动 Redis 状态 + 发送 MQ 消息）
-                doExpireBiz(taskIdLong, zSetKey);
+                doExpireBiz(currentTaskId, zSetKey);
                 // 5. 处理完成后，从 ZSet 中移除该任务
                 // 注意：成员写入时是 Long，这里必须用 Long 移除，
                 // 用 String 会被序列化成 "999999"，和库里的 999999 匹配不上，任务会被反复处理
-                RedisConnector.opsForZSet().remove(zSetKey, taskIdLong);
+                RedisConnector.opsForZSet().remove(zSetKey, currentTaskId);
+                clearTaskRetry(zSetKey, currentTaskId);
 
             } catch (InterruptedException e) {
                 log.warn("监听线程被中断，即将退出");
@@ -108,11 +114,52 @@ public class CouponUseStatusChangeListener {
                 break;
             } catch (Exception e) {
                 log.error("延迟任务监听异常", e);
+                // 失败的任务保留在 ZSet 里重试；超过上限转入死信，避免堵住后面的任务
+                if (currentTaskId != null) {
+                    handleTaskFailure(zSetKey, currentTaskId);
+                }
                 // 发生异常休眠 200ms，避免死循环疯狂报错
                 sleep(200);
             } finally {
                 unlock(lock);
             }
+        }
+    }
+
+    /**
+     * 任务处理失败：累计重试次数，达到上限后移入死信集合并从原 ZSet 移除，
+     * 否则一条永远失败的任务会一直卡在队头，后面的任务全部饿死。
+     */
+    private void handleTaskFailure(String zSetKey, Long taskId) {
+        String retryKey = RedisKeyGenerator.couponTaskRetryKey();
+        String field = zSetKey + "|" + taskId;
+        try {
+            Long times = StringRedisConnector.opsForHash().increment(retryKey, field, 1);
+            if (times != null && times == 1L) {
+                StringRedisConnector.expire(retryKey, 1, TimeUnit.DAYS);
+            }
+            if (times != null && times >= MAX_RETRY_TIMES) {
+                RedisConnector.opsForZSet().add(
+                        RedisKeyGenerator.couponTaskDeadLetterZSet(), field, System.currentTimeMillis());
+                StringRedisConnector.opsForHash().delete(retryKey, field);
+                RedisConnector.opsForZSet().remove(zSetKey, taskId);
+                log.error("延迟任务重试 {} 次仍失败，已移入死信: zSetKey={}, taskId={}", times, zSetKey, taskId);
+            }
+        } catch (Exception e) {
+            // 计数或转移失败不能把监听循环带崩
+            log.warn("延迟任务失败处理异常: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 任务处理成功后清掉重试计数
+     */
+    private void clearTaskRetry(String zSetKey, Long taskId) {
+        try {
+            StringRedisConnector.opsForHash()
+                    .delete(RedisKeyGenerator.couponTaskRetryKey(), zSetKey + "|" + taskId);
+        } catch (Exception e) {
+            log.warn("清理延迟任务重试次数失败: {}", e.getMessage());
         }
     }
 
