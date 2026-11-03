@@ -65,9 +65,10 @@ public class CouponUseStatusChangeListener {
             RLock lock = null;
             try {
                 // 1. 获取分布式锁，保证集群环境下同一个 ZSet 只有一个线程在跑
-                // tryLock(0, 5, ...) 表示尝试获取锁，不等待，锁的自动释放时间为 5 秒
+                // 不指定 leaseTime：交给 Redisson 看门狗每 10 秒续期一次，
+                // 业务处理（Redis 调用 + 发 MQ）慢于 5 秒时锁也不会提前失效被别的节点抢走
                 lock = redissonClient.getLock(getLockKey(zSetKey));
-                boolean lockOk = lock.tryLock(0, 5, TimeUnit.SECONDS);
+                boolean lockOk = lock.tryLock(0, TimeUnit.SECONDS);
                 if (!lockOk) {
                     // 没抢到锁，说明其他节点在处理，休眠 1 秒后继续尝试
                     sleep(1000);
@@ -83,11 +84,23 @@ public class CouponUseStatusChangeListener {
 //                    sleep(1000);
                     continue;
                 }
-                String taskId = taskSet.toArray()[0].toString();
+                Object taskObj = taskSet.toArray()[0];
+                String taskId = taskObj.toString();
+                Long taskIdLong;
+                try {
+                    taskIdLong = Long.valueOf(taskId);
+                } catch (NumberFormatException e) {
+                    // 脏数据：不是数字的成员永远无法解析，用原对象移除，避免死循环
+                    log.error("延迟任务 id 非法，移除: {}", taskId);
+                    RedisConnector.opsForZSet().remove(zSetKey, taskObj);
+                    continue;
+                }
                 // 4. 执行具体的业务过期逻辑（移动 Redis 状态 + 发送 MQ 消息）
-                doExpireBiz(taskId, zSetKey);
+                doExpireBiz(taskIdLong, zSetKey);
                 // 5. 处理完成后，从 ZSet 中移除该任务
-                RedisConnector.opsForZSet().remove(zSetKey, taskId);
+                // 注意：成员写入时是 Long，这里必须用 Long 移除，
+                // 用 String 会被序列化成 "999999"，和库里的 999999 匹配不上，任务会被反复处理
+                RedisConnector.opsForZSet().remove(zSetKey, taskIdLong);
 
             } catch (InterruptedException e) {
                 log.warn("监听线程被中断，即将退出");
@@ -108,10 +121,10 @@ public class CouponUseStatusChangeListener {
      * 移动优惠券缓存的id set
      * 使用 rocketMQ 通知
      */
-    private void doExpireBiz(String taskId, String zSetKey) {
+    private void doExpireBiz(Long taskId, String zSetKey) {
         log.info("执行过期任务 taskId:{}", taskId);
-        Long couponId = Long.valueOf(taskId);
-        Long couponUserId = Long.valueOf(taskId);
+        Long couponId = taskId;
+        Long couponUserId = taskId;
         //固定时间过期优惠券  未开始->未用
         if (zSetKey.equals(RedisKeyGenerator.couponFixedTimeUnBeginZSet())) {
             String couponDetailListKey = RedisKeyGenerator.couponDetail(couponId);
@@ -163,7 +176,8 @@ public class CouponUseStatusChangeListener {
             String couponDetailListKey = RedisKeyGenerator.couponDetail(couponId);
             Coupon coupon = RedisConnector.getHashObject(couponDetailListKey, Coupon.class);
             if (coupon == null) {
-                String key = RedisKeyGenerator.couponFixedTimeUnBeginZSet();
+                // 这里处理的是 couponActivityUnBeginZSet 的任务，必须删自己这个 ZSet
+                String key = RedisKeyGenerator.couponActivityUnBeginZSet();
                 //FIXME：我也不知道什么情况会==null
                 RedisConnector.opsForZSet().remove(key,couponId);
                 return;
@@ -197,8 +211,18 @@ public class CouponUseStatusChangeListener {
     }
 
     private void unlock(RLock lock) {
-        if (lock != null && lock.isHeldByCurrentThread()) {
-            lock.unlock();
+        if (lock == null) {
+            return;
+        }
+        try {
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        } catch (Exception e) {
+            // 该方法在 finally 中调用，异常绝不能抛出去：
+            // 一旦抛出会终止 loopListen，对应 ZSet 的监听就永久停了。
+            // isHeldByCurrentThread() 与 unlock() 不是原子的，Redis 抖动时仍可能在两步之间丢锁。
+            log.warn("释放优惠券监听锁失败，忽略: {}", e.getMessage());
         }
     }
 
