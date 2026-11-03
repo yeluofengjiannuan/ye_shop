@@ -18,7 +18,7 @@ import java.util.Objects;
 
 @Component
 @RocketMQMessageListener(topic = MqCouponConstant.TOPIC_COUPON
-        , consumerGroup = MqCouponConstant.CONSUMER_GROUP_COUPON_UPDATE_STATUS
+        , consumerGroup = MqCouponConstant.CONSUMER_GROUP_COUPON_FIXED_TIME
         , selectorExpression = MqCouponConstant.TAG_FIXED_TIME )
 @RequiredArgsConstructor
 @Slf4j
