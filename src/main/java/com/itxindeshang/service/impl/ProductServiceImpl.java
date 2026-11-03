@@ -770,8 +770,10 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         //构造Bucket对象
         String bucketSignKey = RedisKeyGenerator.BucketSign();
         RBucket<BucketConstant.BucketSign> bucket = redissonClient.getBucket(bucketSignKey);
+        //isExists() 之后标记可能刚好过期或被其它读线程删除，这里只读一次并判空
+        BucketConstant.BucketSign currentSign = getBucketSign(bucket);
         //判断是否有在读线程
-        if (!bucket.isExists() || BucketConstant.BucketThreadType.READ_THREAD.equals(bucket.get().bucketThreadType())) {
+        if (currentSign == null || BucketConstant.BucketThreadType.READ_THREAD.equals(currentSign.bucketThreadType())) {
             //创建一个读写标记，并使用UUID防止篡改
             BucketConstant.BucketSign bucketSign = new BucketConstant.BucketSign(
                     BucketConstant.BucketThreadType.READ_THREAD,
@@ -791,9 +793,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                 log.error("查询redis热门商品主数据失败", e);
             } finally {
                 //清除标记
-                if (bucket.isExists() && bucketSign.equals(bucket.get())) {
-                    bucket.delete();
-                }
+                deleteBucketSignIfOwned(bucket, bucketSign);
             }
         } else {
             //通过副本拷贝获取数据
@@ -815,9 +815,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             } catch (Exception e) {
                 log.error("查询redis热门商品副本数据失败", e);
             } finally {
-                if (bucketCopy.isExists() && bucketSign.equals(bucketCopy.get())) {
-                    bucketCopy.delete();
-                }
+                deleteBucketSignIfOwned(bucketCopy, bucketSign);
             }
         }
         return Collections.emptyList();
@@ -829,7 +827,8 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     private List<Long> getHotProductIdList() {
         String idSignKey = RedisKeyGenerator.idSignKey();
         RBucket<BucketConstant.BucketSign> bucket = redissonClient.getBucket(idSignKey);
-        if (!bucket.isExists() || BucketConstant.BucketThreadType.READ_THREAD.equals(bucket.get().bucketThreadType())) {
+        BucketConstant.BucketSign currentSign = getBucketSign(bucket);
+        if (currentSign == null || BucketConstant.BucketThreadType.READ_THREAD.equals(currentSign.bucketThreadType())) {
             String idListKey = RedisKeyGenerator.idListKey();
             BucketConstant.BucketSign bucketSign = new BucketConstant.BucketSign(
                     BucketConstant.BucketThreadType.READ_THREAD,
@@ -846,9 +845,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                 log.error("查询redis热门商品ID列表失败", e);
                 RedisConnector.delete(idListKey);
             } finally {
-                if (bucket.isExists() && bucketSign.equals(bucket.get())) {
-                    bucket.delete();
-                }
+                deleteBucketSignIfOwned(bucket, bucketSign);
             }
         } else {
             String idSignCopyKey = RedisKeyGenerator.idSignCopyKey();
@@ -869,11 +866,37 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                 log.error("查询redis热门商品ID副本列表失败", e);
                 RedisConnector.delete(idListCopyKey);
             } finally {
-                if (bucketCopy.isExists() && bucketSign.equals(bucketCopy.get())) {
-                    bucketCopy.delete();
-                }
+                deleteBucketSignIfOwned(bucketCopy, bucketSign);
             }
         }
         return Collections.emptyList();
+    }
+
+    /**
+     * 读取热门商品的读写标记。
+     * 标记存在性检查和取值不是原子的：isExists() 返回 true 后，标记可能刚好过期或被其它读线程删除，
+     * 此时 get() 返回 null。这里统一只读一次，读不到或读取异常都按“没有标记”处理。
+     */
+    private BucketConstant.BucketSign getBucketSign(RBucket<BucketConstant.BucketSign> bucket) {
+        try {
+            return bucket.get();
+        } catch (Exception e) {
+            log.warn("读取热门商品读写标记失败，按无标记处理: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 只删除自己写入的标记，避免误删其它线程的标记。
+     * 该方法在 finally 中调用，异常必须吞掉，否则会覆盖本次读取的正常返回结果。
+     */
+    private void deleteBucketSignIfOwned(RBucket<BucketConstant.BucketSign> bucket, BucketConstant.BucketSign bucketSign) {
+        try {
+            if (bucketSign.equals(getBucketSign(bucket))) {
+                bucket.delete();
+            }
+        } catch (Exception e) {
+            log.warn("清理热门商品读写标记失败: {}", e.getMessage());
+        }
     }
 }
