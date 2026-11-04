@@ -34,6 +34,7 @@ import com.itxindeshang.pojo.vo.ProductSpecVO;
 import com.itxindeshang.service.*;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -86,6 +87,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 
     @Resource
     private CouponUserMapper couponUserMapper;
+
+    /**
+     * 订单号冲突最大重试次数（订单号由雪花算法生成，正常不会冲突，这里只做兜底）
+     */
+    private static final int ORDER_NO_MAX_RETRY = 3;
 
     /**
      * 新增订单
@@ -510,8 +516,8 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             order.setCouponTemplateId(context.getCoupon().getId());
         }
         //FIXME:数据库新增coupon字段
-        // 保存订单主表
-        this.save(order);
+        // 保存订单主表（order_no 有唯一索引，极端冲突时重新生成再试）
+        saveOrderWithRetry(order);
 
         // 设置外键
         List<OrderItem> orderItems = order.getOrderItems();
@@ -530,6 +536,29 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     }
 
     // ... 原有的 decareStock, calculateDiscount, allocateDiscountToItems 保持不变 ...
+
+    /**
+     * 保存订单主表：order_no 上有唯一索引，万一撞号（workerId 配重、时钟异常等极端情况）
+     * 就重新生成订单号再试，最多 ORDER_NO_MAX_RETRY 次
+     */
+    private void saveOrderWithRetry(Order order) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                this.save(order);
+                return;
+            } catch (DuplicateKeyException e) {
+                if (attempt >= ORDER_NO_MAX_RETRY) {
+                    log.error("订单号连续冲突 {} 次，放弃，orderNo={}", attempt, order.getOrderNo());
+                    throw e;
+                }
+                String oldOrderNo = order.getOrderNo();
+                // 插入失败后主键可能已被回填，重试前要清掉，让数据库重新生成
+                order.setId(null);
+                order.setOrderNo(snowflakeIdGenerator.generateOrderNo());
+                log.warn("订单号冲突，重新生成：{} -> {}，第 {} 次", oldOrderNo, order.getOrderNo(), attempt);
+            }
+        }
+    }
 
     /**
      * 计算折扣价格
