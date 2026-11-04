@@ -701,7 +701,13 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             return;  // 幂等：订单不存在就不用恢复了
         }
 
-        // 2. 恢复库存（批量 JOIN）
+        // 2. 幂等标记：只有“已取消且没恢复过库存”的订单才能标记成功，重复消息在这里被拦住
+        if (baseMapper.markStockRestored(orderNo) == 0) {
+            log.info("取消订单：库存已恢复过或订单状态不是已取消，跳过，orderNo: {}", orderNo);
+            return;
+        }
+
+        // 3. 恢复库存（批量 JOIN）
         int stockRows = productMapper.batchRestoreStockByOrderNo(orderNo);
         if (stockRows == 0) {
             log.error("取消订单：恢复库存影响 0 行，orderNo: {}", orderNo);
@@ -709,7 +715,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             throw ResultCode.STOCK_RESTORE_FAILED.exception();
         }
 
-        // 3. 恢复优惠券（用了券才执行）
+        // 4. 恢复优惠券（用了券才执行）
         if (order.getCouponUserId() != null) {
             int couponRows = couponUserMapper.updateCancel(orderNo);
             if (couponRows == 0) {
@@ -728,9 +734,15 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void syncPaySuccess(String orderNo) {
+        // 1. 幂等标记：只有“已支付且没同步过销量”的订单才能标记成功，重复消息在这里被拦住
+        if (baseMapper.markSalesSynced(orderNo) == 0) {
+            log.info("支付成功消息：销量已同步过或订单状态不匹配，跳过，orderNo: {}", orderNo);
+            return;
+        }
+        // 2. 优惠券锁定转已使用
         couponUserMapper.updatePaySuccess(orderNo);
-        // 2. 更新商品销售额
-        //2.1查询订单下的所有商品
+        // 3. 更新商品销售额
+        //3.1查询订单下的所有商品
         List<OrderItem> items = orderItemService.lambdaQuery().eq(OrderItem::getOrderNo,orderNo).list();
         if (items == null || items.isEmpty()) {
             log.warn("订单商品为空，orderNo: {}", orderNo);
@@ -738,7 +750,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         }
         //Map<Long,Integer> productId,quantity,quantity是相同productId的quantity sum起来
         Map<Long,Integer> productQuantityMap = items.stream().collect(Collectors.toMap(OrderItem::getProductId, OrderItem::getQuantity, Integer::sum));
-        //2.2更新商品销售额
+        //3.2更新商品销售额
         productMapper.batchUpdateSalesCount(productQuantityMap);
 
     }
