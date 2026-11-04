@@ -1,6 +1,5 @@
 package com.itxindeshang.common.generator;
 
-import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
 
@@ -19,6 +18,12 @@ public class SnowflakeIdGenerator {
      * 2026-01-01 00:00:00 的毫秒级时间戳
      */
     private static final long START_TIMESTAMP = 1777824000000L;
+
+    /**
+     * 编号前缀的日期格式（yyMMdd）
+     * DateTimeFormatter 是线程安全的，静态复用，避免每次生成编号都重新创建
+     */
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyMMdd");
 
     /**
      * 机器ID位数（5位，支持0-31）
@@ -106,29 +111,25 @@ public class SnowflakeIdGenerator {
     }
 
     /**
-     * 生成订单编号（格式：年月日 + 雪花ID后12位）
+     * 生成订单编号（格式：yyMMdd + 完整雪花ID）
+     * 雪花ID是 17 位十进制数（时间戳+机器+序列），整体拼接即可保证唯一。
+     * 旧实现只截取前 12 位，等于把同一毫秒内的序列号整段丢掉，
+     * 同毫秒创建的订单会拿到完全相同的订单号。
      */
     public String generateOrderNo() {
         return  generateNo();
     }
 
     /**
-     * 生成编号
-     * 适配你的需求：年月日+随机数（雪花ID替代随机数，保证唯一）
+     * 生成业务编号（yyMMdd + 完整雪花ID，共 23 位，varchar(50) 放得下）
+     * 订单号、优惠券编号共用
      */
     public String generateNo() {
-        // Spring原生DateTimeFormatter（线程安全，替代SimpleDateFormat）
-        DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern("yyMMdd");
-        String datePart = LocalDateTime.now().format(dateFormatter);
-
-        // 生成雪花ID并截取后12位（缩短长度，仍保证唯一）
-        String snowflakePart = StringUtils.rightPad(String.valueOf(nextId()), 12, "0").substring(0, 12);
-
-        // 拼接订单编号
-        return datePart+snowflakePart;
+        String datePart = LocalDateTime.now().format(DATE_FORMATTER);
+        return datePart + nextId();
     }
     /**
-     * 生成优惠券编号（格式：年月日 + 雪花ID后12位）
+     * 生成优惠券编号（格式同订单号）
      */
     public String generateCouponNo() {
         return  generateNo();
