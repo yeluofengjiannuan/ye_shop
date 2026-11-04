@@ -1,29 +1,20 @@
 package com.itxindeshang.job.init;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.itxindeshang.common.constant.BucketConstant;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.infrastructure.es.service.ProductDocumentService;
-import com.itxindeshang.infrastructure.redis.config.RedisBucketTtlProperties;
 import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
 import com.itxindeshang.infrastructure.redis.properties.RedisCacheCountProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RBucket;
-import org.redisson.api.RedissonClient;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.stereotype.Component;
 
-import javax.annotation.Nullable;
-import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
+import java.util.stream.Collectors;
 
 
 /**
@@ -38,51 +29,33 @@ public class HotProductInitRunner implements ApplicationRunner {
 
     private final RedisCacheCountProperties redisCacheCountProperties;
 
-    private final RedissonClient redissonClient;
-
-    private static final String hotProductKey = RedisKeyGenerator.hotProductKey();
-
-    private static final String hotProductIdListKey =RedisKeyGenerator.idListKey();
-
-    private  final RedisBucketTtlProperties redisBucketTtlProperties;
-
-    //从 es 初始化热门商品缓存到 redis
     @Override
-//    @SuppressWarnings("unchecked")
-    public void run(ApplicationArguments args) throws Exception {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void run(ApplicationArguments args) {
         log.info("初始化热门商品缓存... 初始化数量{}", redisCacheCountProperties.getHotProductCacheSize());
-        //es查询
-        List<ProductDocument> productDocuments = productDocumentService.searchLimitHotProductDocument(redisCacheCountProperties.getHotProductCacheSize());
-        ArrayList<Long> hotProductIdList = new ArrayList<>(productDocuments.size());
-        productDocuments.forEach(doc -> hotProductIdList.add(doc.getId()));
-        //批量写入
+        List<ProductDocument> docs = productDocumentService
+                .searchLimitHotProductDocument(redisCacheCountProperties.getHotProductCacheSize());
+        String mainKey = RedisKeyGenerator.hotProductKey();
+        String copyKey = RedisKeyGenerator.copyHotProductKey();
+        String ids = docs.stream()
+                .map(doc -> String.valueOf(doc.getId()))
+                .collect(Collectors.joining(","));
         RedisConnector.executePipelined(new SessionCallback<>() {
             @Override
-            public <K, V> Object execute(@Nullable RedisOperations<K, V> operations) throws DataAccessException {
-                if (Objects.isNull(operations)){
-                    log.error("热门商品缓存初始化失败...");
-                    return null;
+            public <K, V> Object execute(RedisOperations<K, V> operations) {
+                RedisOperations raw = operations;
+                raw.delete(copyKey);
+                // 旧布局单独存 id 列表，这里一并清掉
+                raw.delete(RedisKeyGenerator.idListKey());
+                raw.opsForHash().put(copyKey, RedisKeyGenerator.HOT_PRODUCT_IDS_FIELD, ids);
+                for (ProductDocument doc : docs) {
+                    raw.opsForHash().put(copyKey, RedisKeyGenerator.documentIdKey(doc.getId()), doc);
                 }
-                for (ProductDocument productDocument : productDocuments) {
-                    Long hotProductId = productDocument.getId();
-                    String hashKey = RedisKeyGenerator.documentIdKey(hotProductId);
-                    operations.opsForHash().put((K) hotProductKey, hashKey, productDocument);
-                }
-                operations.opsForValue().set((K) hotProductIdListKey, (V) hotProductIdList);
                 return null;
             }
         });
+        // 同样用 RENAME 切换，避免启动期间读到空缓存
+        RedisConnector.rename(copyKey, mainKey);
         log.info("初始化热门商品 redis缓存完成...");
-        log.info("初始化热门商品idList redis缓存完成...");
-        log.info("开始初始化热门商品 bucket...");
-        RBucket<BucketConstant.BucketSign> hotProductBucket = redissonClient.getBucket(RedisKeyGenerator.updateBucketKey(hotProductKey));
-        RBucket<BucketConstant.BucketSign> hotIdListProductBucket = redissonClient.getBucket(RedisKeyGenerator.updateBucketKey(hotProductIdListKey));
-        hotProductBucket.set(new BucketConstant.BucketSign(BucketConstant.BucketThreadType.READ_THREAD,null)
-                        , Duration.ofSeconds(redisBucketTtlProperties.getHotProductReadBucketTtl())
-        );
-        hotIdListProductBucket.set(new BucketConstant.BucketSign(BucketConstant.BucketThreadType.READ_THREAD,null)
-                        , Duration.ofSeconds(redisBucketTtlProperties.getHotProductReadBucketTtl())
-        );
-        log.info("初始化热门商品 bucket完成...");
     }
 }

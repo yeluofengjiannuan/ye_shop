@@ -138,6 +138,14 @@ public class RedisConnector {
         return redisTemplate.delete(key);
     }
 
+    /**
+     * 原子重命名 key。热门商品缓存用它做“双缓冲切换”：
+     * 先写 copy key，再 rename 成主 key，读侧不会看到半份数据。
+     */
+    public static void rename(String oldKey, String newKey) {
+        redisTemplate.rename(oldKey, newKey);
+    }
+
     public static Boolean hasKey(String key) {
         return redisTemplate.hasKey(key);
     }

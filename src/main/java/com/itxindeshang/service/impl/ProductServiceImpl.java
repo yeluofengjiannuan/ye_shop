@@ -3,7 +3,6 @@ package com.itxindeshang.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.CollectionUtils;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.itxindeshang.common.constant.BucketConstant;
 import com.itxindeshang.common.constant.DataConstant;
 import com.itxindeshang.common.exception.BusinessException;
 import com.itxindeshang.common.mapstruct.CopyMapper;
@@ -12,7 +11,6 @@ import com.itxindeshang.context.BaseContext;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.infrastructure.es.service.ProductDocumentService;
 import com.itxindeshang.infrastructure.mq.utils.MqProducerUtils;
-import com.itxindeshang.infrastructure.redis.config.RedisBucketTtlProperties;
 import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
 import com.itxindeshang.infrastructure.redis.connect.StringRedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
@@ -34,14 +32,12 @@ import com.itxindeshang.util.JacksonUtils;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.redisson.api.RBucket;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -93,9 +89,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
 
     @Resource
     private RedisCacheCountProperties redisCacheCountProperties;
-
-    @Resource
-    private RedisBucketTtlProperties redisBucketTtlProperties;
 
     @Resource
     private BloomFilterUtils bloomFilterUtils;
@@ -493,28 +486,18 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             throw new BusinessException(ResultCode.HOT_PRODUCT_LIMIT_EXCEEDED.getCode(), ResultCode.HOT_PRODUCT_LIMIT_EXCEEDED.getMessage());
         }
         //从redis里取出热门商品及其id
-        List<ProductDocument> hotProductList = getHotProductList();
-        List<Long> hotProductIdList =getHotProductIdList();
-        //TODO 这里后续优化
-        if (hotProductList == null) {
-            hotProductList = Collections.emptyList();
+        HotCacheSnapshot snapshot = readHotCache();
+        Map<Long, ProductDocument> docMap = new HashMap<>(snapshot.docs().size());
+        for (ProductDocument productDocument : snapshot.docs()) {
+            docMap.put(productDocument.getId(), productDocument);
         }
-        if (hotProductIdList == null) {
-            hotProductIdList = Collections.emptyList();
-        }
-        //热门商品本身无序，利用idList进行排序
-        HashMap<Long,ProductDocument> map = new HashMap<>(hotProductList.size());
-        for (ProductDocument productDocument : hotProductList) {
-            map.put(productDocument.getId(),productDocument);
-        }
-        //创建一个arraylist来存放最终结果
-        List<ProductDocument> productDocumentResultList = new ArrayList<>(hotProductIdList.size());
-        for (Long id : hotProductIdList) {
-            ProductDocument productDocument = map.get(id);
-            productDocumentResultList.add(productDocument);
-        }
-        List<ProductDocument> productDocumentlist = productDocumentResultList.stream().limit(limit).toList();
-        List<SimpleProductVO> list = productDocumentlist.stream().map(copyMapper::ProductDocumentToSimpleProductVO).toList();
+        // 热门商品本身无序，按 id 列表排序；id 和文档来自同一次 HGETALL，不会错位
+        List<SimpleProductVO> list = snapshot.ids().stream()
+                .map(docMap::get)
+                .filter(Objects::nonNull)
+                .limit(limit)
+                .map(copyMapper::ProductDocumentToSimpleProductVO)
+                .toList();
         return Result.success(list);
     }
 
@@ -762,141 +745,38 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         return Result.success(result);
     }
 
-    /**
-     * 获取热门商品 (采用双缓存 + 读写标记)
-     * @return 商品文档列表
+        /**
+     * 读取热门商品快照：id 列表和文档放在同一个 hash 里，一次 HGETALL 拿到，天然原子。
+     * 写入方先写 copy key，再用 RENAME 原子切换，读侧只会看到完整的旧数据或完整的新数据。
      */
-    private List<ProductDocument> getHotProductList() {
-        //构造Bucket对象
-        String bucketSignKey = RedisKeyGenerator.BucketSign();
-        RBucket<BucketConstant.BucketSign> bucket = redissonClient.getBucket(bucketSignKey);
-        //isExists() 之后标记可能刚好过期或被其它读线程删除，这里只读一次并判空
-        BucketConstant.BucketSign currentSign = getBucketSign(bucket);
-        //判断是否有在读线程
-        if (currentSign == null || BucketConstant.BucketThreadType.READ_THREAD.equals(currentSign.bucketThreadType())) {
-            //创建一个读写标记，并使用UUID防止篡改
-            BucketConstant.BucketSign bucketSign = new BucketConstant.BucketSign(
-                    BucketConstant.BucketThreadType.READ_THREAD,
-                    UUID.randomUUID().toString()
-            );
-            try {
-                bucket.set(bucketSign, Duration.ofSeconds(redisBucketTtlProperties.getHotProductReadBucketTtl()));
-//                防止读线程挂了标记永远不删，导致写线程一直等
-                String dataKey = RedisKeyGenerator.hotProductKey();
-                return RedisConnector.opsForHash()
-                        .entries(dataKey)
-                        .values()
-                        .stream()
-                        .map(o -> (ProductDocument) o)
-                        .collect(Collectors.toList());
-            } catch (Exception e) {
-                log.error("查询redis热门商品主数据失败", e);
-            } finally {
-                //清除标记
-                deleteBucketSignIfOwned(bucket, bucketSign);
-            }
-        } else {
-            //通过副本拷贝获取数据
-            String signCopyKey = RedisKeyGenerator.BucketSignCopy();
-            RBucket<BucketConstant.BucketSign> bucketCopy = redissonClient.getBucket(signCopyKey);
-            BucketConstant.BucketSign bucketSign = new BucketConstant.BucketSign(
-                    BucketConstant.BucketThreadType.READ_THREAD,
-                    UUID.randomUUID().toString()
-            );
-            try {
-                bucketCopy.set(bucketSign, Duration.ofSeconds(redisBucketTtlProperties.getHotProductReadBucketTtl()));
-                String dataCopyKey = RedisKeyGenerator.copyHotProductKey();
-                return RedisConnector.opsForHash()
-                        .entries(dataCopyKey)
-                        .values()
-                        .stream()
-                        .map(o -> (ProductDocument) o)
-                        .collect(Collectors.toList());
-            } catch (Exception e) {
-                log.error("查询redis热门商品副本数据失败", e);
-            } finally {
-                deleteBucketSignIfOwned(bucketCopy, bucketSign);
-            }
+    private HotCacheSnapshot readHotCache() {
+        Map<String, Object> entries = RedisConnector.opsForHash().entries(RedisKeyGenerator.hotProductKey());
+        if (entries.isEmpty()) {
+            return new HotCacheSnapshot(Collections.emptyList(), Collections.emptyList());
         }
-        return Collections.emptyList();
-    }
-
-    /**
-     *
-     */
-    private List<Long> getHotProductIdList() {
-        String idSignKey = RedisKeyGenerator.idSignKey();
-        RBucket<BucketConstant.BucketSign> bucket = redissonClient.getBucket(idSignKey);
-        BucketConstant.BucketSign currentSign = getBucketSign(bucket);
-        if (currentSign == null || BucketConstant.BucketThreadType.READ_THREAD.equals(currentSign.bucketThreadType())) {
-            String idListKey = RedisKeyGenerator.idListKey();
-            BucketConstant.BucketSign bucketSign = new BucketConstant.BucketSign(
-                    BucketConstant.BucketThreadType.READ_THREAD,
-                    UUID.randomUUID().toString()
-            );
-            try {
-                bucket.set(bucketSign, Duration.ofSeconds(redisBucketTtlProperties.getHotProductReadBucketTtl()));
-                List<Long> result = (List<Long>)RedisConnector.opsForValue().get(idListKey);
-                if (result == null) {
-                    return Collections.emptyList();
+        // 先移除 __ids 字段，避免后续处理时被错误解析
+        String idsStr = (String) entries.remove(RedisKeyGenerator.HOT_PRODUCT_IDS_FIELD);
+        List<ProductDocument> docs = entries.values().stream()
+                .filter(ProductDocument.class::isInstance)
+                .map(ProductDocument.class::cast)
+                .toList();
+        List<Long> ids = new ArrayList<>(docs.size());
+        if (StringUtils.isNotBlank(idsStr)) {
+            for (String id : idsStr.split(",")) {
+                try {
+                    ids.add(Long.valueOf(id.trim()));
+                } catch (NumberFormatException ignored) {
+                    // 脏数据跳过
                 }
-                return result;
-            } catch (Exception e) {
-                log.error("查询redis热门商品ID列表失败", e);
-                RedisConnector.delete(idListKey);
-            } finally {
-                deleteBucketSignIfOwned(bucket, bucketSign);
-            }
-        } else {
-            String idSignCopyKey = RedisKeyGenerator.idSignCopyKey();
-            String idListCopyKey = RedisKeyGenerator.idListCopyKey();
-            RBucket<BucketConstant.BucketSign> bucketCopy = redissonClient.getBucket(idSignCopyKey);
-            BucketConstant.BucketSign bucketSign = new BucketConstant.BucketSign(
-                    BucketConstant.BucketThreadType.READ_THREAD,
-                    UUID.randomUUID().toString()
-            );
-            try {
-                bucketCopy.set(bucketSign, Duration.ofSeconds(redisBucketTtlProperties.getHotProductReadBucketTtl()));
-                List<Long> result = (List<Long>)RedisConnector.opsForValue().get(idListCopyKey);
-                if (result == null) {
-                    return Collections.emptyList();
-                }
-                return result;
-            } catch (Exception e) {
-                log.error("查询redis热门商品ID副本列表失败", e);
-                RedisConnector.delete(idListCopyKey);
-            } finally {
-                deleteBucketSignIfOwned(bucketCopy, bucketSign);
             }
         }
-        return Collections.emptyList();
+        // 兼容旧布局：__ids 还没写入时退化成文档顺序，避免接口短暂返回空
+        if (ids.isEmpty()) {
+            ids = docs.stream().map(ProductDocument::getId).toList();
+        }
+        return new HotCacheSnapshot(ids, docs);
     }
 
-    /**
-     * 读取热门商品的读写标记。
-     * 标记存在性检查和取值不是原子的：isExists() 返回 true 后，标记可能刚好过期或被其它读线程删除，
-     * 此时 get() 返回 null。这里统一只读一次，读不到或读取异常都按“没有标记”处理。
-     */
-    private BucketConstant.BucketSign getBucketSign(RBucket<BucketConstant.BucketSign> bucket) {
-        try {
-            return bucket.get();
-        } catch (Exception e) {
-            log.warn("读取热门商品读写标记失败，按无标记处理: {}", e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * 只删除自己写入的标记，避免误删其它线程的标记。
-     * 该方法在 finally 中调用，异常必须吞掉，否则会覆盖本次读取的正常返回结果。
-     */
-    private void deleteBucketSignIfOwned(RBucket<BucketConstant.BucketSign> bucket, BucketConstant.BucketSign bucketSign) {
-        try {
-            if (bucketSign.equals(getBucketSign(bucket))) {
-                bucket.delete();
-            }
-        } catch (Exception e) {
-            log.warn("清理热门商品读写标记失败: {}", e.getMessage());
-        }
+    private record HotCacheSnapshot(List<Long> ids, List<ProductDocument> docs) {
     }
 }

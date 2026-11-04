@@ -252,6 +252,12 @@ public class RedisKeyGenerator {
     }
 
     /**
+     * 热门商品 hash 里存放 id 列表的字段，值为逗号分隔的 id，和文档放在同一个 key 里
+     * 这样读侧一次 HGETALL 就能拿到完整快照，配合写侧 RENAME 切换，天然原子
+     */
+    public static final String HOT_PRODUCT_IDS_FIELD = "__ids";
+
+    /**
      * hotProduct
      * product:+hot
      * @return
