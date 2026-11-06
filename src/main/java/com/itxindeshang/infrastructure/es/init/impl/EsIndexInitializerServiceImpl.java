@@ -18,35 +18,31 @@ import java.util.function.Function;
 @Slf4j
 @Component
 public class EsIndexInitializerServiceImpl implements EsIndexInitializerService {
+
+    /**
+     * 历史遗留的 ingest pipeline：每次写入都用 _ingest.timestamp 覆盖 updateTime，
+     * 导致「最新上架」排序变成「最近同步时间」排序。现在不再创建，只负责清理。
+     */
+    private static final String LEGACY_UPDATE_TIME_PIPELINE = "product_index_update_time";
+
+    /**
+     * ES 用来表示「不使用默认 pipeline」的特殊值
+     */
+    private static final String NO_PIPELINE = "_none";
+
     private final ElasticsearchClient elasticsearchClient;
 
     @Override
     public void initProductIndex() {
         String indexName = EsIndexEnum.PRODUCT.getIndexName();
-        String pipelineName = "product_index_update_time";
-
-
         try {
-                elasticsearchClient.ingest().putPipeline(p -> p
-                        .id(pipelineName)
-                        .description("Auto set updateTime on every write/update for product index")
-                        .processors(proc -> proc
-                                .date(date -> date
-                                        .field("_ingest.timestamp")
-                                        .targetField("updateTime")
-                                        .formats("ISO8601")
-                                        .outputFormat("yyyy-MM-dd'T'HH:mm:ss")
-                                        .timezone("Asia/Shanghai")
-                                )
-                        )
-                );
-                log.info("ES Pipeline [{}] 创建成功", pipelineName);
-
             boolean exists = elasticsearchClient.indices()
                     .exists(e -> e.index(indexName))
                     .value();
             if (exists) {
                 log.info("ES索引[{}]已存在，跳过初始化", indexName);
+                // 老索引上可能还挂着覆盖 updateTime 的 pipeline，启动时顺带清掉
+                disableLegacyUpdateTimePipeline(indexName);
                 return;
             }
             Function<CreateIndexRequest.Builder, ObjectBuilder<CreateIndexRequest>> request = builder ->
@@ -54,7 +50,6 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
                             .settings(IndexSettings.of(s -> s
                                     .numberOfShards("1")
                                     .numberOfReplicas("0")
-                                    .defaultPipeline(pipelineName)
                             ))
                             .mappings(m -> m
                                     .properties(ProductDocument.Fields.id, p -> p.long_(l -> l))
@@ -84,6 +79,28 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
         } catch (IOException e) {
             log.error("ES索引[{}]初始化失败", indexName, e);
             throw new RuntimeException("商品 ES文档初始化异常", e);
+        }
+    }
+
+    /**
+     * 关闭默认 pipeline 并删除遗留 pipeline。
+     * <p>
+     * 顺序不能反：先确保索引不再引用它，再删；否则删除后写入会报 pipeline 不存在。
+     */
+    private void disableLegacyUpdateTimePipeline(String indexName) {
+        try {
+            elasticsearchClient.indices().putSettings(p -> p.index(indexName)
+                    .settings(s -> s.defaultPipeline(NO_PIPELINE)));
+            log.info("索引[{}]默认 pipeline 已置为 {}", indexName, NO_PIPELINE);
+        } catch (Exception e) {
+            log.error("索引[{}]关闭默认 pipeline 失败，updateTime 仍可能被覆盖成写入时间", indexName, e);
+            return;
+        }
+        try {
+            elasticsearchClient.ingest().deletePipeline(d -> d.id(LEGACY_UPDATE_TIME_PIPELINE));
+            log.info("已删除不再使用的 pipeline[{}]", LEGACY_UPDATE_TIME_PIPELINE);
+        } catch (Exception e) {
+            log.info("pipeline[{}] 不存在，无需删除", LEGACY_UPDATE_TIME_PIPELINE);
         }
     }
 }
