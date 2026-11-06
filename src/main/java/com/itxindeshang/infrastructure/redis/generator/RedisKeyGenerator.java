@@ -99,6 +99,8 @@ public class RedisKeyGenerator {
     /**
      * couponStockKey
      * coupon: + stock: + "{" +couponId+ "}"
+     * 注意：里面存的是「总发行量」这个固定基数（来自 coupon.total_qty），不是剩余量。
+     * 剩余量 = 本值 - coupon:receiveQty:{couponId}，由 lua/coupon.lua 现算。
      * @param couponId 优惠券id
      */
     public static String couponStockKey(Long couponId) {

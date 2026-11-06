@@ -23,6 +23,15 @@ public interface CouponService extends IService<Coupon> {
 
     Result<?> onShlef(Long couponId);
 
+    /**
+     * 重建券的领取计数缓存：
+     * stockKey  = 总发行量（固定基数，不是剩余量）
+     * receiveQtyKey = 已领取数量（DB receive_qty + 在途 MQ + 坏账）
+     * receivedKey   = 已领取用户集合
+     * 活动开始预热、重新上架后恢复计数、定时对账都复用这一个方法
+     */
+    void recoverCouponCounter(Long couponId);
+
     Result<?> offShelf(Long couponId);
 
     Result<List<Coupon>> showCouponActivityList();

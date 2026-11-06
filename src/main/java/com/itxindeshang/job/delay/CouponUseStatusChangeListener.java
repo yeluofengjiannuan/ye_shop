@@ -5,6 +5,7 @@ import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
 import com.itxindeshang.infrastructure.redis.connect.StringRedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
 import com.itxindeshang.pojo.entity.Coupon;
+import com.itxindeshang.service.CouponService;
 import jakarta.annotation.PreDestroy;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +40,9 @@ public class CouponUseStatusChangeListener {
 
     @Resource
     private RocketMQTemplate rocketMQTemplate;
+
+    @Resource
+    private CouponService couponService;
 
 
     private volatile boolean running = true;
@@ -224,11 +228,10 @@ public class CouponUseStatusChangeListener {
                 return;
             }
             //上线活动预热,清空couponActivity后续查询会自己填充的
-            String couponActivity = RedisKeyGenerator.couponActivity();
-            RedisConnector.delete(couponActivity);
-            //预热缓存库存
-            String stockKey = RedisKeyGenerator.couponStockKey(couponId);
-            RedisConnector.opsForValue().set(stockKey, coupon.getTotalQty());
+            RedisConnector.delete(RedisKeyGenerator.couponActivity());
+            //预热领取计数：总发行量 / 已领取数量 / 已领取用户集合，不能只写 stock，
+            //否则下架时被清掉的 receiveQty、received 会从 0 开始
+            couponService.recoverCouponCounter(couponId);
         }
     }
 

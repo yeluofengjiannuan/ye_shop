@@ -71,7 +71,8 @@ public class Coupon implements Serializable {
     private BigDecimal maxDiscount;
 
     /**
-     * 总库存
+     * 总发行量（创建后固定不变，不是剩余量）
+     * 剩余可领 = total_qty - receive_qty
      */
     @TableField("total_qty")
     private Integer totalQty;

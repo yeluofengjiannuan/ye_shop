@@ -559,7 +559,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         activeCoupons.stream().filter(coupon -> coupon.getValidMode() == 2 || coupon.getValidEnd().isAfter(LocalDateTime.now()));
         for (Coupon coupon : activeCoupons) {
             try {
-                recoverSingleCoupon(coupon.getId());
+                recoverCouponCounter(coupon.getId());
             } catch (Exception e) {
                 log.error("恢复优惠券失败, couponId={}", coupon.getId(), e);
             }
@@ -567,9 +567,10 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     // =============================================
-    // 恢复单个优惠券（对账修正）
+    // 恢复单个优惠券（对账修正 / 上架预热）
     // =============================================
-    private void recoverSingleCoupon(Long couponId) {
+    @Override
+    public void recoverCouponCounter(Long couponId) {
         Coupon coupon = couponMapper.selectById(couponId);
         if (coupon == null) {
             return;
@@ -797,13 +798,16 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                         .update();
             }
 
+            // 内存对象先同步为已上架，避免把下架前的旧状态写进缓存
+            coupon.setStatus(CouponStatusEnum.ON_SHELF);
             //存couponDetail
             String couponDetailKey = RedisKeyGenerator.couponDetail(coupon.getId());
             RedisConnector.setHashObject(couponDetailKey,coupon);
             //写缓存方便用户领取
             if (coupon.getReleaseTime().isBefore(LocalDateTime.now())) {
-                String stockKey = RedisKeyGenerator.couponStockKey(couponId);
-                stringRedisTemplate.opsForValue().setIfAbsent(stockKey, String.valueOf(coupon.getTotalQty()));
+                // 预热领取计数：之前已经发出去的量要算回来，
+                // 否则下架时清掉的 receiveQty/received 会从 0 开始，重新上架能再发满一遍
+                recoverCouponCounter(couponId);
                 String couponActivityKey = RedisKeyGenerator.couponActivity();
                 RedisConnector.delete(couponActivityKey);
             } else {
@@ -812,8 +816,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 long timesTemp = coupon.getReleaseTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
                 RedisConnector.opsForZSet().add(couponActivityUnBeginZSetKey, couponId, timesTemp);
             }
-            //redis存储过期时间
-            coupon.setStatus(CouponStatusEnum.ON_SHELF);
             List<Coupon> couponNew = new ArrayList<>(1 );
             couponNew.add(coupon);
             if (CouponValidModeEnum.FIXED_TIME.getCode().equals(coupon.getValidMode())) {
