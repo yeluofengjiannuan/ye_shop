@@ -4,4 +4,22 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.itxindeshang.pojo.entity.CouponUser;
 
 public interface CouponUserService extends IService<CouponUser> {
+
+    /**
+     * 券模板到期：把该券下所有“已到期且还有未使用数量”的用户券置为已过期，
+     * 并清掉受影响用户的“我的优惠券”列表缓存
+     *
+     * @param couponId 券模板 ID
+     * @return 是否有用户券被更新
+     */
+    boolean expireByCouponId(Long couponId);
+
+    /**
+     * 用户券到期（领券后 N 天模式）：把这一张用户券置为已过期，
+     * 并清掉该用户的“我的优惠券”列表缓存
+     *
+     * @param couponUserId 用户券 ID
+     * @return 是否更新成功
+     */
+    boolean expireById(Long couponUserId);
 }

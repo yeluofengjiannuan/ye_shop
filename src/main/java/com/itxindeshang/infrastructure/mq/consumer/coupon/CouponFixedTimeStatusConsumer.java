@@ -3,7 +3,6 @@ package com.itxindeshang.infrastructure.mq.consumer.coupon;
 
 import com.itxindeshang.infrastructure.mq.constant.coupon.MqCouponConstant;
 import com.itxindeshang.pojo.entity.Coupon;
-import com.itxindeshang.pojo.entity.CouponUser;
 import com.itxindeshang.pojo.enums.CouponStatusEnum;
 import com.itxindeshang.service.CouponService;
 import com.itxindeshang.service.CouponUserService;
@@ -39,12 +38,8 @@ public class CouponFixedTimeStatusConsumer implements RocketMQListener<Long> {
         // 1. 用户券：只处理“自己确实已经到期、并且还有未使用数量”的行。
         //    expire_time 为 null 的是脏数据，这里直接跳过，不做猜测。
         //    先处理用户券再处理模板：即使模板更新被守卫挡住，用户券也已经处理完，重试不会漏。
-        couponUserService.lambdaUpdate()
-                .setSql("expired_count = expired_count + unused_count, unused_count = 0")
-                .eq(CouponUser::getCouponId, couponId)
-                .le(CouponUser::getExpireTime, now)
-                .gt(CouponUser::getUnusedCount, 0)
-                .update();
+        //    服务内部会同时清掉受影响用户的“我的优惠券”列表缓存。
+        couponUserService.expireByCouponId(couponId);
 
         // 2. 模板：只有“当前仍是上架中”且“valid_end 确实已经过去”才允许置为过期。
         //    重新上架会把 valid_end 改到未来，迟到的旧消息自然被这条条件挡住；

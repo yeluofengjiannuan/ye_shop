@@ -1,9 +1,6 @@
 package com.itxindeshang.infrastructure.mq.consumer.coupon;
 
 import com.itxindeshang.infrastructure.mq.constant.coupon.MqCouponConstant;
-import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
-import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
-import com.itxindeshang.pojo.entity.CouponUser;
 import com.itxindeshang.service.CouponUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,13 +22,11 @@ public class CouponAfterReceiveStatusConsumer implements RocketMQListener<Long> 
     private final CouponUserService couponUserService;
     /**
      * 批量消费 N 天后优惠券 更改状态
+     * 服务内部会同时清掉该用户的“我的优惠券”列表缓存
      */
     @Override
     public void onMessage(Long couponUserId) {
         log.info("到期更新用户券: couponUserId={}", couponUserId);
-        couponUserService.lambdaUpdate()
-                .setSql("expired_count = expired_count + unused_count, unused_count = 0")
-                .eq(CouponUser::getId,couponUserId)
-                .update();
+        couponUserService.expireById(couponUserId);
     }
 }
