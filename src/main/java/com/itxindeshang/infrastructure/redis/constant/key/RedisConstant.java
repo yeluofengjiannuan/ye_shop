@@ -23,8 +23,6 @@ public class RedisConstant {
     public static final String STOCK = "stock:";
     public static final String RECEIVE_QTY = "receiveQty:";
     public static final String RECEIVED = "received:";
-    public static final String PENDING ="pending:";
-    public static final String UNABLE_PENDING="unablePending:";
     public static final String COUPON_FIXED_TIME_UN_BEGIN ="couponFixedTimeUnBegin" ;
     public static final String USE_STATUS = "useStatus:";
     public static final String ID_LIST="idList";

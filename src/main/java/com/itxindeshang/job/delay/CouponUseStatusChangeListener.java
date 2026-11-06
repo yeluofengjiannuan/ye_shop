@@ -205,9 +205,6 @@ public class CouponUseStatusChangeListener {
             RedisConnector.delete(RedisKeyGenerator.couponReceiveQtyKey(couponId));
             //删除received
             RedisConnector.delete(RedisKeyGenerator.couponReceivedKey(couponId));
-            //删除相关pendingKey
-            RedisConnector.delete(RedisKeyGenerator.couponPendingKey(couponId));
-            RedisConnector.delete(RedisKeyGenerator.couponUnablePendingKey(couponId));
             rocketMQTemplate.convertAndSend(MqCouponConstant.TOPIC_COUPON+":"+MqCouponConstant.TAG_FIXED_TIME,couponId);
             return;
         }

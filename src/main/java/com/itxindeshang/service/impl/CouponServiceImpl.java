@@ -55,7 +55,6 @@ import java.util.stream.Collectors;
 public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> implements CouponService {
     //TODO:管理员主动分发给指定用户4的方法，增加user实体类的level字段
     //TODO：这里就是领取后n天过期的券是随时能领的，只有管理员主动下架，后续再优化这里的逻辑
-    //TODO:pending和unablePending要处理
     @Resource
     private CopyMapper copyMapper;
 
@@ -254,12 +253,11 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
-     * 领券失败回滚脚本：用户出集合 + 已领数量减回去 + pending 减 1，三步原子完成
+     * 领券失败回滚脚本：用户出集合 + 已领数量减回去，两步原子完成
      */
     private static final DefaultRedisScript<Long> COUPON_ROLLBACK_SCRIPT = new DefaultRedisScript<>("""
             redis.call('srem', KEYS[1], ARGV[1])
             redis.call('decrby', KEYS[2], ARGV[2])
-            redis.call('decr', KEYS[3])
             return 1
             """, Long.class);
 
@@ -340,10 +338,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         }
 
         // 3. Redis扣减成功，异步落库
-
-        //这里redis消费者
-        String pendingKey = RedisKeyGenerator.couponPendingKey(couponId);
-        stringRedisTemplate.opsForValue().increment(pendingKey, 1);
         LocalDateTime expireTime;
         if (coupon.getValidMode() == 1) {
             expireTime = coupon.getValidEnd();
@@ -390,73 +384,46 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         Long userId = message.getUserId();
         Integer quantity = message.getQuantity();
 
-        // redis是否已经执行 pendingKey -1
-        boolean redisOperated = false;
-        // 是否需要补偿redis：只有发生异常要重试的时候才补偿
-        boolean needCompensateRedis = false;
-        String pendingKey = RedisKeyGenerator.couponPendingKey(couponId);
+        Coupon coupon = getById(couponId);
+        if (coupon == null) {
+            throw ResultCode.COUPON_NOT_FOUND.exception();
+        }
+        LocalDateTime expireTime = CouponValidModeEnum.FIXED_TIME.getCode().equals(coupon.getValidMode())
+                ? coupon.getValidEnd()
+                : LocalDateTime.now().plusDays(coupon.getValidDays());
+        CouponUser couponUser = CouponUser.builder()
+                .userId(userId)
+                .couponId(couponId)
+                .quantity(quantity)
+                .unusedCount(quantity)
+                .lockedCount(0)
+                .usedCount(0)
+                .expiredCount(0)
+                .invalidatedCount(0)
+                .refundedCount(0)
+                .expireTime(expireTime) //补全过期时间
+                .build();
 
+        // 1. 先落用户领券记录：唯一索引 uk_user_coupon 就是幂等闸门
         try {
-            Coupon coupon = getById(couponId);
-            if (coupon == null) {
-                throw ResultCode.COUPON_NOT_FOUND.exception();
-            }
-            LocalDateTime expireTime = CouponValidModeEnum.FIXED_TIME.getCode().equals(coupon.getValidMode())
-                    ? coupon.getValidEnd()
-                    : LocalDateTime.now().plusDays(coupon.getValidDays());
-            CouponUser couponUser = CouponUser.builder()
-                    .userId(userId)
-                    .couponId(couponId)
-                    .quantity(quantity)
-                    .unusedCount(quantity)
-                    .lockedCount(0)
-                    .usedCount(0)
-                    .expiredCount(0)
-                    .invalidatedCount(0)
-                    .refundedCount(0)
-                    .expireTime(expireTime) //补全过期时间
-                    .build();
+            couponUserMapper.insert(couponUser);
+        } catch (DuplicateKeyException e) {
+            // 重复投递说明已经处理过，不能再累加 receive_qty
+            log.info("领券消息重复，已跳过, couponId={}, userId={}", couponId, userId);
+            return;
+        }
 
-            // 1. 先落用户领券记录：唯一索引 uk_user_coupon 就是幂等闸门
-            try {
-                couponUserMapper.insert(couponUser);
-            } catch (DuplicateKeyException e) {
-                // 重复投递说明已经处理过，不能再累加 receive_qty，也不能再动 pending
-                log.info("领券消息重复，已跳过, couponId={}, userId={}", couponId, userId);
-                return;
-            }
-
-            // 2. 插入成功后再累加已领取数量（与 insert 同一事务，失败一起回滚）
-            boolean isSuccess = lambdaUpdate()
-                    .setSql("receive_qty = receive_qty + " + quantity)
-                    .eq(Coupon::getId, couponId)
-                    .update();
-            if (!isSuccess) {
-                throw ResultCode.ASYNC_SAVE_FAILED.exception();
-            }
-            // 3. 过期加入 redis 维护，最后 pendingKey -1
-            if (CouponValidModeEnum.AFTER_RECEIVE.getCode().equals(coupon.getValidMode())) {
-                updateCouponUserRedisCache(couponUser);
-            }
-            stringRedisTemplate.opsForValue().increment(pendingKey, -1);
-            redisOperated =true;
-            // 全部执行成功，消费正常结束，needCompensateRedis保持false，finally不补偿
-        } catch (Exception ex) {
-            log.error("领券消费异常 couponId={},userId={}", couponId, userId, ex);
-            // 标记：发生异常，要重试MQ，如果redis已经减过，需要补偿
-            needCompensateRedis = true;
-            // 抛出异常！触发Spring事务回滚DB，同时RocketMQ消息重试 RECONSUME_LATER
-            throw ex;
-        } finally {
-            // 条件：发生异常需要重试 并且 redis已经执行过-1 →补偿 +1
-            if (needCompensateRedis && redisOperated) {
-                try {
-                    stringRedisTemplate.opsForValue().increment(pendingKey, 1);
-                    log.info("补偿redis pendingKey完成, key={}, quantity={}", pendingKey, 1);
-                } catch (Exception compensateEx) {
-                    stringRedisTemplate.opsForValue().increment(RedisKeyGenerator.couponUnablePendingKey(couponId), 1);
-                }
-            }
+        // 2. 插入成功后再累加已领取数量（与 insert 同一事务，失败一起回滚）
+        boolean isSuccess = lambdaUpdate()
+                .setSql("receive_qty = receive_qty + " + quantity)
+                .eq(Coupon::getId, couponId)
+                .update();
+        if (!isSuccess) {
+            throw ResultCode.ASYNC_SAVE_FAILED.exception();
+        }
+        // 3. 过期加入 redis 维护
+        if (CouponValidModeEnum.AFTER_RECEIVE.getCode().equals(coupon.getValidMode())) {
+            updateCouponUserRedisCache(couponUser);
         }
     }
 
@@ -523,17 +490,16 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
-     * MQ发送失败时回滚Redis
+     * MQ发送失败时回滚Redis：把预扣的领取数量、已领取用户一起退回去
      */
     private void rollbackRedis(Long couponId, Long userId, Integer perUserQty) {
         String receivedKey = RedisKeyGenerator.couponReceivedKey(couponId);
         String receiveQtyKey = RedisKeyGenerator.couponReceiveQtyKey(couponId);
-        String pendingKey = RedisKeyGenerator.couponPendingKey(couponId);
         try {
-            // 用一段脚本保证三步同进同退：receivedKey 是 Set，不能对它做 INCR
+            // 用一段脚本保证两步同进同退：receivedKey 是 Set，不能对它做 INCR
             stringRedisTemplate.execute(
                     COUPON_ROLLBACK_SCRIPT,
-                    Arrays.asList(receivedKey, receiveQtyKey, pendingKey),
+                    Arrays.asList(receivedKey, receiveQtyKey),
                     String.valueOf(userId),
                     String.valueOf(perUserQty)
             );
@@ -575,26 +541,16 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         if (coupon == null) {
             return;
         }
-        String pendingKey = RedisKeyGenerator.couponPendingKey(couponId);
         String stockKey = RedisKeyGenerator.couponStockKey(couponId);
         String receivedKey = RedisKeyGenerator.couponReceivedKey(couponId);
         String receiveQtyKey = RedisKeyGenerator.couponReceiveQtyKey(couponId);
 
-        // ===== 第一步：DB 已落库的 receive_qty =====
-        int dbReceiveQty = coupon.getReceiveQty();
+        // ===== 第一步：期望的已领取数量 = DB 已落库的 receive_qty =====
+        // 在途消息（已通过 Lua 预扣、还没落库）不在这里补，
+        // 它们落库后下一轮对账会自动把 Redis 的值抬上来；宁可短暂少算，也不要永久多算
+        int expectedReceiveQty = coupon.getReceiveQty();
 
-        // ===== 第二步：MQ 未消费的量（pending流水中 PENDING 状态的总量）=====
-        String pendingStr = stringRedisTemplate.opsForValue().get(pendingKey);
-        int mqQty = pendingStr != null ? Integer.parseInt(pendingStr) * coupon.getPerUserQty() : 0;
-
-        // 3. 获取 Redis 中异常的坏账数量 (unablePendingKey)
-        String unableStr = stringRedisTemplate.opsForValue().get(RedisKeyGenerator.couponUnablePendingKey(couponId));
-        int unableQty = unableStr != null ? Integer.parseInt(unableStr) * coupon.getPerUserQty() : 0;
-
-        // ===== 第三步：计算期望库存 =====
-        int expectedReceiveQty = dbReceiveQty + mqQty + unableQty;
-
-        // ===== 第四步：读 Redis 当前值，对比修正 =====
+        // ===== 第二步：读 Redis 当前值，对比修正 =====
         String currentReceiveQtyStr = stringRedisTemplate.opsForValue().get(receiveQtyKey);
         int redisReceiveQty = currentReceiveQtyStr != null ? Integer.parseInt(currentReceiveQtyStr) : -1;
         if (redisReceiveQty != expectedReceiveQty) {
@@ -602,7 +558,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                     couponId, redisReceiveQty, expectedReceiveQty, redisReceiveQty - expectedReceiveQty);
             stringRedisTemplate.opsForValue().set(receiveQtyKey, String.valueOf(expectedReceiveQty));
         }
-        // ===== 第五步：重建已领取用户集合
+        // ===== 第三步：重建已领取用户集合
         List<CouponUser> receivedUsers = couponUserMapper.selectList(
                 new LambdaQueryWrapper<CouponUser>()
                         .eq(CouponUser::getCouponId, couponId)
@@ -630,7 +586,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 }
             }
         }
-        // ===== 第六步：设置 TTL =====
+        // ===== 第四步：设置 TTL =====
         long ttl =0;
         if (coupon.getValidMode()==1) {
             ttl = calculateTtl(coupon);
@@ -640,8 +596,8 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
             stringRedisTemplate.expire(receivedKey, ttl, TimeUnit.SECONDS);
         }
         stringRedisTemplate.opsForValue().setIfAbsent(stockKey, String.valueOf(coupon.getTotalQty()));
-        log.info("Redis恢复完成, couponId={}, dbReceiveQty={}, mqPendingQty={}, expectedReceiveQty={}",
-                couponId, dbReceiveQty, mqQty, expectedReceiveQty);
+        log.info("Redis恢复完成, couponId={}, dbReceiveQty={}, expectedReceiveQty={}",
+                couponId, coupon.getReceiveQty(), expectedReceiveQty);
     }
 
     // =============================================
@@ -864,8 +820,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         RedisConnector.delete(RedisKeyGenerator.couponReceivedKey(couponId));
         RedisConnector.delete(RedisKeyGenerator.couponReceiveQtyKey(couponId));
         RedisConnector.delete(RedisKeyGenerator.couponStockKey(couponId));
-        RedisConnector.delete(RedisKeyGenerator.couponPendingKey(couponId));
-        RedisConnector.delete(RedisKeyGenerator.couponUnablePendingKey(couponId));
         return Result.success();
     }
 

@@ -125,24 +125,6 @@ public class RedisKeyGenerator {
         return RedisConstant.PREFIX_COUPON + RedisConstant.RECEIVE_QTY + "{" + couponId + "}";
     }
 
-    /**
-     * couponStockKey
-     * coupon: + pending: + "{" +couponId+ "}"
-     * @param couponId 优惠券id
-     */
-    public static String couponPendingKey(Long couponId) {
-        return RedisConstant.PREFIX_COUPON + RedisConstant.PENDING + "{" + couponId + "}";
-    }
-
-    /**
-     * couponStockKey
-     * coupon: + unablePending: + "{" +couponId+ "}"
-     * @param couponId 优惠券id
-     */
-    public static String couponUnablePendingKey(Long couponId) {
-        return RedisConstant.PREFIX_COUPON + RedisConstant.UNABLE_PENDING + "{" + couponId + "}";
-    }
-
     public static String couponLock(Long couponId) {
         return RedisConstant.PREFIX_COUPON+RedisConstant.LOCK+couponId;
     }
