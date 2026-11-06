@@ -1,0 +1,96 @@
+package com.itxindeshang.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.itxindeshang.common.mapstruct.CopyMapper;
+import com.itxindeshang.infrastructure.es.document.ProductDocument;
+import com.itxindeshang.infrastructure.es.service.ProductDocumentService;
+import com.itxindeshang.mapper.ProductMapper;
+import com.itxindeshang.pojo.entity.Product;
+import com.itxindeshang.pojo.vo.EsRebuildResultVO;
+import com.itxindeshang.service.ProductEsSyncService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 商品索引重建
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class ProductEsSyncServiceImpl implements ProductEsSyncService {
+
+    /**
+     * 单批扫描/写入条数，避免一次性把整表读进内存
+     */
+    private static final int BATCH_SIZE = 500;
+
+    private final ProductMapper productMapper;
+
+    private final ProductDocumentService productDocumentService;
+
+    private final CopyMapper copyMapper;
+
+    /**
+     * 防止并发重建（单实例内足够；多实例部署时需换成分布式锁）
+     */
+    private final AtomicBoolean rebuilding = new AtomicBoolean(false);
+
+    @Override
+    public EsRebuildResultVO rebuildAll() {
+        if (!rebuilding.compareAndSet(false, true)) {
+            throw new IllegalStateException("商品索引重建正在执行中，请稍后再试");
+        }
+        long start = System.currentTimeMillis();
+        // 只查索引需要的列，避免把富文本 description 读进内存
+        long dbCount = productMapper.selectCount(null);
+        long lastId = 0L;
+        long scanned = 0L;
+        long written = 0L;
+        log.info("商品索引重建开始, 商品表行数={}", dbCount);
+        try {
+            while (true) {
+                List<Product> products = productMapper.selectList(
+                        Wrappers.<Product>lambdaQuery()
+                                .select(Product::getId, Product::getCategoryId, Product::getName,
+                                        Product::getImage, Product::getSellPoint, Product::getPrice,
+                                        Product::getStatus, Product::getViewCount, Product::getSalesCount,
+                                        Product::getCreateTime, Product::getUpdateTime)
+                                .gt(Product::getId, lastId)
+                                .orderByAsc(Product::getId)
+                                .last("LIMIT " + BATCH_SIZE));
+                if (products.isEmpty()) {
+                    break;
+                }
+                List<ProductDocument> documents = products.stream()
+                        .map(copyMapper::productToProductDocument)
+                        .toList();
+                productDocumentService.batchSaveProductDocument(documents);
+                scanned += products.size();
+                written += documents.size();
+                lastId = products.get(products.size() - 1).getId();
+                log.info("商品索引重建进度, scanned={}, lastId={}", scanned, lastId);
+            }
+            // ES 默认 1s 才刷新一次，不先刷新的话核对结果会读到旧值
+            productDocumentService.refreshProductIndex();
+            long esCount = productDocumentService.countProductDocument();
+            long duration = System.currentTimeMillis() - start;
+            boolean consistent = dbCount == esCount;
+            log.info("商品索引重建完成, dbCount={}, scanned={}, written={}, esCount={}, durationMs={}, consistent={}",
+                    dbCount, scanned, written, esCount, duration, consistent);
+            return EsRebuildResultVO.builder()
+                    .dbCount(dbCount)
+                    .scanned(scanned)
+                    .written(written)
+                    .esCountAfter(esCount)
+                    .durationMs(duration)
+                    .consistent(consistent)
+                    .build();
+        } finally {
+            rebuilding.set(false);
+        }
+    }
+}

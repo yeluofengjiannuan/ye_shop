@@ -199,4 +199,21 @@ public class ProductDocumentServiceImpl implements ProductDocumentService {
     public void batchSaveProductDocument(List<ProductDocument> productDocumentList) {
         productEsRepository.batchSave(productDocumentList);
     }
+
+    /**
+     * 统计索引中的商品文档数量
+     * @return 文档数量
+     */
+    @Override
+    public long countProductDocument() {
+        return productEsRepository.count();
+    }
+
+    /**
+     * 刷新商品索引
+     */
+    @Override
+    public void refreshProductIndex() {
+        productEsRepository.refresh();
+    }
 }

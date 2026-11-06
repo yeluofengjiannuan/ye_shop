@@ -121,4 +121,16 @@ public interface ProductEsRepository {
      * @param documents 要批量保存的文档
      */
     void batchSave(List<ProductDocument> documents);
+
+    /**
+     * 统计索引中的商品文档数量（用于重建后核对 DB 与 ES 是否一致）
+     * @return 文档数量
+     */
+    long count();
+
+    /**
+     * 手动刷新索引，让刚写入的文档对搜索可见。
+     * ES 默认 1s 才刷新一次，重建后立刻核对条数会读到旧结果。
+     */
+    void refresh();
 }

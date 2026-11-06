@@ -84,4 +84,15 @@ public interface ProductDocumentService {
      */
     void batchSaveProductDocument(List<ProductDocument> productDocumentList);
 
+    /**
+     * 统计索引中的商品文档数量（重建后核对用）
+     * @return 文档数量
+     */
+    long countProductDocument();
+
+    /**
+     * 刷新商品索引，使刚写入的文档对搜索与统计可见
+     */
+    void refreshProductIndex();
+
 }

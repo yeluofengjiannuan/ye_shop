@@ -5,8 +5,10 @@ import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch.core.BulkRequest;
+import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.infrastructure.es.enums.EsIndexEnum;
@@ -15,6 +17,7 @@ import com.itxindeshang.pojo.enums.CommonSortTypeEnum;
 import com.itxindeshang.pojo.enums.CommonStatus;
 import com.itxindeshang.pojo.enums.ProductSortTypeEnum;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
@@ -23,6 +26,7 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -31,6 +35,7 @@ import java.util.stream.Collectors;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class ProductEsRepositoryImpl implements ProductEsRepository {
     private final ElasticsearchClient esClient;
 
@@ -399,9 +404,46 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                         )
                 );
             }
-            esClient.bulk(bulkBuilder.build());
+            BulkResponse response = esClient.bulk(bulkBuilder.build());
+            // bulk 接口即使部分文档失败也返回 200，必须逐条检查，否则数据会静默丢失
+            if (response.errors()) {
+                List<String> failedIds = new ArrayList<>();
+                for (BulkResponseItem item : response.items()) {
+                    if (item.error() != null) {
+                        failedIds.add(item.id());
+                    }
+                }
+                log.error("ES 批量保存部分失败, 失败数={}, 失败 id={}", failedIds.size(), failedIds);
+                throw new RuntimeException("ES 批量保存商品存在失败文档: " + failedIds);
+            }
         } catch (IOException e) {
             throw new RuntimeException("ES 批量保存商品失败", e);
+        }
+    }
+
+    /**
+     * 统计索引中的商品文档数量（重建后用于核对 DB 与 ES）
+     *
+     * @return 文档数量
+     */
+    @Override
+    public long count() {
+        try {
+            return esClient.count(c -> c.index(EsIndexEnum.PRODUCT.getIndexName())).count();
+        } catch (IOException e) {
+            throw new RuntimeException("ES 统计商品文档数量失败", e);
+        }
+    }
+
+    /**
+     * 刷新索引，让刚写入的文档立即可见
+     */
+    @Override
+    public void refresh() {
+        try {
+            esClient.indices().refresh(r -> r.index(EsIndexEnum.PRODUCT.getIndexName()));
+        } catch (IOException e) {
+            throw new RuntimeException("ES 刷新商品索引失败", e);
         }
     }
 
