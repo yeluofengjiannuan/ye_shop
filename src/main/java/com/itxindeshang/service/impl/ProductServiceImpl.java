@@ -82,6 +82,9 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     private ProductSpecMapper productSpecMapper;
 
     @Resource
+    private SyncTaskService syncTaskService;
+
+    @Resource
     private MqProducerUtils mqProducerUtils;
 
     @Resource
@@ -158,10 +161,11 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                 .setSql("price = (SELECT IFNULL(MIN(price), 0) FROM product_spec WHERE product_id = " + productId + ")")
                 .setSql("enterprise_price = (SELECT IFNULL(MIN(enterprise_price), 0) FROM product_spec WHERE product_id = " + productId + ")")
                 .update();
-        //生产环境的正确做法是用 RocketMQ 的事务消息，这里是异步保存es
+        //改为写本地消息表，由 SyncTaskWorker 异步保存到 es：
+        //事务回滚时任务一起回滚，不会出现「库没改、es 改了」
         //添加id布隆过滤器进
         bloomFilterUtils.add(productId);
-        mqProducerUtils.sendProductInsertData(product);
+        syncTaskService.recordProduct(productId);
         return Result.success(productId);
     }
     /**
@@ -366,6 +370,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
      * @return
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Result offShelfProduct(Long productId) {
         // 更新数据库状态为下架（假设 0 为下架状态）
         boolean isSuccess =lambdaUpdate()
@@ -380,7 +385,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         String productDetailKey = RedisKeyGenerator.productDetail(productId);
         RedisConnector.delete(productDetailKey);
         //多余的key采取ttl自然过期策略
-        mqProducerUtils.sendProductUpdateStatus(productId,CommonStatus.INACTIVE);
+        syncTaskService.recordProduct(productId);
         return Result.success();
     }
 
@@ -390,6 +395,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
      * @return
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Result onShelfProduct(Long productId) {
         boolean isSuccess = lambdaUpdate()
                 .eq(Product::getId, productId)
@@ -400,8 +406,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
 //            return Result.error(MessageConstant.DATA_ERROR);
             throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage(), ResultCode.DB_SAVE_FAILED.getDetail());
         }
-        //这里差消息异步发送更新es的status
-        mqProducerUtils.sendProductUpdateStatus(productId,CommonStatus.ACTIVE);
+        syncTaskService.recordProduct(productId);
         return Result.success();
     }
 
@@ -461,9 +466,8 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
 
         String productDetailKey = RedisKeyGenerator.productDetail(updateProduct.getId());
         RedisConnector.delete(productDetailKey);
-        //异步更新es
-        Product product = getById(productId);
-        mqProducerUtils.sendProductInsertData(product);
+        //异步更新es：worker 会按 id 重新查库，避免把旧对象推给 es
+        syncTaskService.recordProduct(productId);
         return Result.success();
     }
 

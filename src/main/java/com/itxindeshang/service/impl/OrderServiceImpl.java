@@ -13,7 +13,6 @@ import com.itxindeshang.common.result.Result;
 import com.itxindeshang.common.result.ResultCode;
 import com.itxindeshang.common.result.StockCheckResult;
 import com.itxindeshang.context.BaseContext;
-import com.itxindeshang.infrastructure.mq.utils.MqProducerUtils;
 import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
 import com.itxindeshang.infrastructure.redis.connect.StringRedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
@@ -77,7 +76,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     private  CouponCategoryService couponCategoryService;
 
     @Resource
-    private MqProducerUtils mqProducerUtils;
+    private SyncTaskService syncTaskService;
 
     @Resource
     private ObjectMapper objectMapper;
@@ -173,9 +172,13 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 
     /**
      * 支付成功
+     * <p>
+     * 状态流转、优惠券核销、销量累加、商品同步任务全部在同一个事务里完成。
+     * 原先这些是发 MQ 让消费者做的，消息一丢就永久不一致。
      * @param orderNo 订单号
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Result<?> paySuccess(String orderNo) {
         //1.判断是否存在
         Order order = lambdaQuery().eq(Order::getOrderNo, orderNo).one();
@@ -199,14 +202,38 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             //TODO：这里失败的话金额会返回（这里因为没有开始接触微信支付接口先保持现在的逻辑
             return Result.success("订单已处理，无需重复支付");
         }
+        // 同事务完成支付副作用：券核销、销量累加、商品同步任务
+        applyPaySuccessSideEffects(orderNo);
         cancelUnpaidOrderDelayJob.setPaidOrderNoToCancelDelayQueue(orderNo);
-        //这里异步究竟要干嘛？后面再考虑吧TODO：1.发消息更新coupon的locked为used
-        mqProducerUtils.sendOrderPaySuccess(orderNo);
-        //你说支付回调失败怎么办？我怎么知道，现在只是测试后续第三方接口我再try...
         String userId = BaseContext.getUserId();
         String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
         StringRedisConnector.delete(userOrderKey);
         return Result.success();
+    }
+
+    /**
+     * 支付成功的落库动作（与状态更新同一个事务）
+     *
+     * @param orderNo 订单号
+     */
+    private void applyPaySuccessSideEffects(String orderNo) {
+        // 幂等闸门：重复回调时这里返回 0，直接跳过
+        if (baseMapper.markSalesSynced(orderNo) == 0) {
+            log.info("支付成功：销量已同步过或订单状态不匹配，跳过, orderNo={}", orderNo);
+            return;
+        }
+        // 优惠券 locked -> used
+        couponUserMapper.updatePaySuccess(orderNo);
+        List<OrderItem> items = orderItemService.lambdaQuery().eq(OrderItem::getOrderNo, orderNo).list();
+        if (CollectionUtils.isEmpty(items)) {
+            log.warn("支付成功：订单商品为空, orderNo={}", orderNo);
+            return;
+        }
+        Map<Long, Integer> productQuantityMap = items.stream()
+                .collect(Collectors.toMap(OrderItem::getProductId, OrderItem::getQuantity, Integer::sum));
+        productMapper.batchUpdateSalesCount(productQuantityMap);
+        // 销量变了，通知 ES 重建这些商品的文档
+        productQuantityMap.keySet().forEach(syncTaskService::recordProduct);
     }
 
     /**
@@ -713,75 +740,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             log.error("写入用户订单缓存序列化异常,key={}", userOrderKey, e);
         }
         return buildResult(userAllOrder, orderPageEnum);
-    }
-
-    /**
-     * 取消订单数据库异步操作
-     * @param orderNo 订单号
-     */
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void syncCancel(String orderNo) {
-        log.info("收到订单取消消息，开始恢复库存，orderNo: {}", orderNo);
-        // 1. 查订单是否存在
-        Order order = lambdaQuery().eq(Order::getOrderNo, orderNo).one();
-        if (order == null) {
-            log.warn("取消订单：订单不存在（可能已被处理），orderNo: {}", orderNo);
-            return;  // 幂等：订单不存在就不用恢复了
-        }
-
-        // 2. 幂等标记：只有“已取消且没恢复过库存”的订单才能标记成功，重复消息在这里被拦住
-        if (baseMapper.markStockRestored(orderNo) == 0) {
-            log.info("取消订单：库存已恢复过或订单状态不是已取消，跳过，orderNo: {}", orderNo);
-            return;
-        }
-
-        // 3. 恢复库存（批量 JOIN）
-        int stockRows = productMapper.batchRestoreStockByOrderNo(orderNo);
-        if (stockRows == 0) {
-            log.error("取消订单：恢复库存影响 0 行，orderNo: {}", orderNo);
-//            throw new OrderException("恢复库存失败"+orderNo);  // 触发 RocketMQ 重试
-            throw ResultCode.STOCK_RESTORE_FAILED.exception();
-        }
-
-        // 4. 恢复优惠券（用了券才执行）
-        if (order.getCouponUserId() != null) {
-            int couponRows = couponUserMapper.updateCancel(orderNo);
-            if (couponRows == 0) {
-                log.error("取消订单：优惠券恢复影响 0 行，orderNo: {}", orderNo);
-//                throw new OrderException("恢复优惠券失败"+orderNo);  // 触发 RocketMQ 重试
-                throw ResultCode.COUPON_RESTORE_FAILED.exception();
-            }
-            log.info("恢复优惠券成功，orderNo: {}", orderNo);
-        }
-
-        log.info("订单取消处理完成，orderNo: {}", orderNo);   }
-
-    /** 订单支付成功数据库异步操作
-     * @param orderNo 订单号
-     */
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void syncPaySuccess(String orderNo) {
-        // 1. 幂等标记：只有“已支付且没同步过销量”的订单才能标记成功，重复消息在这里被拦住
-        if (baseMapper.markSalesSynced(orderNo) == 0) {
-            log.info("支付成功消息：销量已同步过或订单状态不匹配，跳过，orderNo: {}", orderNo);
-            return;
-        }
-        // 2. 优惠券锁定转已使用
-        couponUserMapper.updatePaySuccess(orderNo);
-        // 3. 更新商品销售额
-        //3.1查询订单下的所有商品
-        List<OrderItem> items = orderItemService.lambdaQuery().eq(OrderItem::getOrderNo,orderNo).list();
-        if (items == null || items.isEmpty()) {
-            log.warn("订单商品为空，orderNo: {}", orderNo);
-            return;
-        }
-        //Map<Long,Integer> productId,quantity,quantity是相同productId的quantity sum起来
-        Map<Long,Integer> productQuantityMap = items.stream().collect(Collectors.toMap(OrderItem::getProductId, OrderItem::getQuantity, Integer::sum));
-        //3.2更新商品销售额
-        productMapper.batchUpdateSalesCount(productQuantityMap);
-
     }
 
     /**

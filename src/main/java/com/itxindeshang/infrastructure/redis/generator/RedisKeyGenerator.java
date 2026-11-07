@@ -66,6 +66,14 @@ public class RedisKeyGenerator {
         return RedisConstant.LOCK+ RedisConstant.PREFIX_PRODUCT + productId;
     }
 
+    /**
+     * 派生数据同步 worker 的互斥锁
+     * lock:sync:task
+     */
+    public static String lockSyncTask() {
+        return RedisConstant.LOCK + "sync:task";
+    }
+
 
     /**
      * cartKey
