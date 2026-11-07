@@ -1,7 +1,8 @@
 package com.itxindeshang.service.impl;
 
 import com.itxindeshang.common.mapstruct.CopyMapper;
-import com.itxindeshang.infrastructure.es.service.ProductDocumentService;
+import com.itxindeshang.infrastructure.es.document.ProductDocument;
+import com.itxindeshang.infrastructure.mq.utils.MqProducerUtils;
 import com.itxindeshang.mapper.ProductMapper;
 import com.itxindeshang.mapper.SyncTaskMapper;
 import com.itxindeshang.pojo.entity.Product;
@@ -47,7 +48,7 @@ public class SyncTaskServiceImpl implements SyncTaskService {
 
     private final ProductMapper productMapper;
 
-    private final ProductDocumentService productDocumentService;
+    private final MqProducerUtils mqProducerUtils;
 
     private final CopyMapper copyMapper;
 
@@ -94,7 +95,10 @@ public class SyncTaskServiceImpl implements SyncTaskService {
     }
 
     /**
-     * 以数据库为准重建该商品的文档：不依赖消息体，所以天然幂等
+     * 以数据库为准重建该商品的文档，然后投递到 MQ，由 ProductSyncSaveESConsumer 落 ES。
+     * <p>
+     * 只有投递成功才返回，任务才会被删除；投递失败走退避重试，
+     * 所以「事务提交了，事件一定最终会被投递」。消费端重复投递按 id 覆盖写，天然幂等。
      */
     private void syncProduct(Long productId) {
         Product product = productMapper.selectById(productId);
@@ -102,7 +106,8 @@ public class SyncTaskServiceImpl implements SyncTaskService {
             log.info("商品已不存在，跳过同步, productId={}", productId);
             return;
         }
-        productDocumentService.save(copyMapper.productToProductDocument(product));
+        ProductDocument document = copyMapper.productToProductDocument(product);
+        mqProducerUtils.sendSyncSaveProductDocument(List.of(document));
     }
 
     private void handleFailure(SyncTask task, Exception e) {

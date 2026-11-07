@@ -30,6 +30,8 @@ public class ProductSyncSaveESConsumer implements RocketMQListener<List<ProductD
         if (CollectionUtils.isEmpty(productDocumentList)){
             return;
         }
+        log.info("收到商品文档同步消息, size={}, ids={}", productDocumentList.size(),
+                productDocumentList.stream().map(ProductDocument::getId).toList());
         productDocumentService.batchSaveProductDocument(productDocumentList);
     }
 }
