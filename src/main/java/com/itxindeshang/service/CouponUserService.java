@@ -22,4 +22,14 @@ public interface CouponUserService extends IService<CouponUser> {
      * @return 是否更新成功
      */
     boolean expireById(Long couponUserId);
+
+    /**
+     * 清掉某个用户的“我的优惠券”列表缓存。
+     * <p>
+     * 用户券状态被订单改动（下单锁券、支付核销、取消退回）后调用，
+     * 否则列表最长 30 分钟仍显示旧状态。
+     *
+     * @param userId 用户 ID
+     */
+    void evictUserListCache(Long userId);
 }

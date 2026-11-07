@@ -12,7 +12,7 @@ public class RedisConstant {
     public static final String REFRESH = "refresh:";
     public static final String TOKEN = "token:";
     public static final String PREFIX_PRODUCT = "product:";
-    public static final String DETAIL = "detail";
+    public static final String DETAIL = "detail:";
     public static final String COLLECTION ="collection:";
     public static final String VIEW = "view:";
     public static final String COUNT = "count:";

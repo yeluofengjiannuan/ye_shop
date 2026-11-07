@@ -127,9 +127,10 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             //删除用户订单缓存
             String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
             StringRedisConnector.delete(userOrderKey);
-            //删除用户优惠券缓存myList
-
-            //删除商品detail缓存（前端怎么缓存的我们不关心，后端要即使清除）但这里需要上面的productIds，并且需要pipeline删除，代码复杂度又要抽方法
+            //下单锁了券，用户券列表里的可用/锁定数量变了，清掉列表缓存
+            if (orderDTO.getCouponUserId() != null) {
+                couponUserService.evictUserListCache(Long.valueOf(userId));
+            }
 
             return Result.success(resultVO);
 
@@ -203,7 +204,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             return Result.success("订单已处理，无需重复支付");
         }
         // 同事务完成支付副作用：券核销、销量累加、商品同步任务
-        applyPaySuccessSideEffects(orderNo);
+        applyPaySuccessSideEffects(order);
         cancelUnpaidOrderDelayJob.setPaidOrderNoToCancelDelayQueue(orderNo);
         String userId = BaseContext.getUserId();
         String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
@@ -214,16 +215,20 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     /**
      * 支付成功的落库动作（与状态更新同一个事务）
      *
-     * @param orderNo 订单号
+     * @param order 订单
      */
-    private void applyPaySuccessSideEffects(String orderNo) {
+    private void applyPaySuccessSideEffects(Order order) {
+        String orderNo = order.getOrderNo();
         // 幂等闸门：重复回调时这里返回 0，直接跳过
         if (baseMapper.markSalesSynced(orderNo) == 0) {
             log.info("支付成功：销量已同步过或订单状态不匹配，跳过, orderNo={}", orderNo);
             return;
         }
-        // 优惠券 locked -> used
-        couponUserMapper.updatePaySuccess(orderNo);
+        // 优惠券 locked -> used，同时清掉用户券列表缓存
+        if (order.getCouponUserId() != null) {
+            couponUserMapper.updatePaySuccess(orderNo);
+            couponUserService.evictUserListCache(order.getUserId());
+        }
         List<OrderItem> items = orderItemService.lambdaQuery().eq(OrderItem::getOrderNo, orderNo).list();
         if (CollectionUtils.isEmpty(items)) {
             log.warn("支付成功：订单商品为空, orderNo={}", orderNo);

@@ -72,6 +72,14 @@ public class CouponUserServiceImpl extends ServiceImpl<CouponUserMapper, CouponU
         return updated;
     }
 
+    @Override
+    public void evictUserListCache(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        evictUserListCache(List.of(userId));
+    }
+
     /**
      * 批量删除这些用户的“我的优惠券”列表缓存（用 pipeline，避免逐个往返）
      */

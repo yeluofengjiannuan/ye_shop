@@ -34,7 +34,7 @@ public class RedisKeyGenerator {
      *  product: + detail: + productId
      */
     public static String productDetail(Long productId) {
-        return RedisConstant.PREFIX_PRODUCT + RedisConstant.DETAIL + ":" + productId;
+        return RedisConstant.PREFIX_PRODUCT + RedisConstant.DETAIL + productId;
     }
 
     /**
