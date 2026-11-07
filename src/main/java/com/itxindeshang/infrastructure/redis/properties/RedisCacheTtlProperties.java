@@ -12,6 +12,8 @@ public class RedisCacheTtlProperties {
 
     private long productDetailTtl;
 
+    private long productDynamicTtl;
+
     private long productViewTtl;
 
     private long productCollectionTtl;

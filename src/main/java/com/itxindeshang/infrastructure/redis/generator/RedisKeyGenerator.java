@@ -30,11 +30,19 @@ public class RedisKeyGenerator {
     }
 
     /**
-     *  productDetail
+     *  productDetail（静态部分：名称/图片/价格/描述/规格结构，不含库存与销量）
      *  product: + detail: + productId
      */
     public static String productDetail(Long productId) {
-        return RedisConstant.PREFIX_PRODUCT+ RedisConstant.DETAIL + productId;
+        return RedisConstant.PREFIX_PRODUCT + RedisConstant.DETAIL + ":" + productId;
+    }
+
+    /**
+     * productDynamic（动态部分：库存、销量、各规格库存），TTL 很短，订单改动后靠自然过期
+     * product: + dynamic: + productId
+     */
+    public static String productDynamic(Long productId) {
+        return RedisConstant.PREFIX_PRODUCT + "dynamic:" + productId;
     }
 
     /**

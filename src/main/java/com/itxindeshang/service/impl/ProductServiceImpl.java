@@ -24,6 +24,7 @@ import com.itxindeshang.pojo.dto.ProductUpdateDTO;
 import com.itxindeshang.pojo.entity.*;
 import com.itxindeshang.pojo.enums.CommonStatus;
 import com.itxindeshang.pojo.enums.ProductSortTypeEnum;
+import com.itxindeshang.pojo.vo.ProductDynamic;
 import com.itxindeshang.pojo.vo.ProductSpecVO;
 import com.itxindeshang.pojo.vo.SimpleProductVO;
 import com.itxindeshang.service.*;
@@ -235,68 +236,9 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             String userId  = BaseContext.getUserId();
             userIdLong = StringUtils.isNotBlank(userId) ? Long.valueOf(userId) : null;
         }
-        //第一步：查商品详情缓存
-        String productDetailKey = RedisKeyGenerator.productDetail(productId);
-        Map<String, Object> productDetailMap = RedisConnector.opsForHash().entries(productDetailKey);
-
-        Product resultProduct;
-
-        // 1.1 缓存命中，且不是空对象（防穿透的空对象 size=1）
-        if (!productDetailMap.isEmpty() && productDetailMap.size() > 1) {
-            resultProduct = JacksonUtils.fromMap(productDetailMap, Product.class);
-        }  else {
-            // 1.2 缓存未命中，使用 Redisson 防击穿
-            String lockKey = RedisKeyGenerator.lockProductDetail(productId);
-            RLock lock = redissonClient.getLock(lockKey);
-            try {
-                boolean isLocked = lock.tryLock(5, -1, TimeUnit.SECONDS);
-
-                if (isLocked) {
-                    // 【双重检查】
-                    Map<String, Object> doubleCheckMap = RedisConnector.opsForHash().entries(productDetailKey);
-                    if (!CollectionUtils.isEmpty(doubleCheckMap) && doubleCheckMap.size() > 1) {
-                        resultProduct = JacksonUtils.fromMap(doubleCheckMap, Product.class);
-                    } else {
-                        // 真正去查数据库
-                        Product product = productMapper.selectByProductId(productId);
-                        if (Objects.isNull(product)) {
-                            StringRedisConnector.opsForHash().putAll(productDetailKey, Map.of(Product.Fields.id, String.valueOf(productId)));
-                            StringRedisConnector.expire(productDetailKey, 60, TimeUnit.SECONDS);
-
-                            //resultProduct 设为 null，作为“数据不存在”的标识
-                            resultProduct = null;
-                        } else {
-                            // 查到真实数据，写入缓存
-                            Map<String, Object> productDetailResultMap = JacksonUtils.toMap(product);
-                            RedisConnector.opsForHash().putAll(productDetailKey, productDetailResultMap);
-                            StringRedisConnector.expire(productDetailKey, redisCacheTtlProperties.getProductDetailTtl(), TimeUnit.SECONDS);
-                            resultProduct = product;
-                        }
-                    }
-                } else {
-                    // 没抢到锁，休眠重试
-                    sleep(50);
-                    Map<String, Object> retryMap = RedisConnector.opsForHash().entries(productDetailKey);
-                    if (!retryMap.isEmpty() && retryMap.size() > 1) {
-                        resultProduct = JacksonUtils.fromMap(retryMap, Product.class);
-                    } else {
-                        // 如果休眠后依然没缓存，说明对方查库也失败了，直接返回错误
-//                        return Result.error(MessageConstant.DATA_ERROR);
-                        throw ResultCode.PRODUCT_NOT_FOUND.exception();
-                    }
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                //常量
-//                throw new RuntimeException(MessageConstant.LOCK_ERROR, e);
-                throw new BusinessException(ResultCode.LOCK_ERROR.getCode(), ResultCode.LOCK_ERROR.getMessage(), ResultCode.LOCK_ERROR.getDetail(), e);
-            } finally {
-                // 【核心】：安全释放锁，无论中间发生了什么，这里一定会执行
-                if (lock.isHeldByCurrentThread()) {
-                    lock.unlock();
-                }
-            }
-        }
+        //第一步：查商品缓存（静态信息 24h + 动态信息 60s，见 loadStaticProduct/applyDynamic）
+        Product resultProduct = loadStaticProduct(productId);
+        applyDynamic(resultProduct);
 
 // 第二步：异步记录浏览量
 //如果上面查不到数据，直接跳过后续逻辑
@@ -365,6 +307,147 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     }
 
     /**
+     * 读取商品静态信息（名称/图片/价格/描述/规格结构），缓存 24 小时。
+     * <p>
+     * 未命中时用 Redisson 锁防击穿；商品不存在时写一个 60s 的空对象防穿透。
+     * 返回值里可能带着写入缓存那一刻的库存，调用方应当紧接着调用 {@link #applyDynamic} 覆盖。
+     *
+     * @param productId 商品 id
+     * @return 商品，不存在返回 null
+     */
+    private Product loadStaticProduct(Long productId) {
+        String key = RedisKeyGenerator.productDetail(productId);
+        Map<String, Object> cached = RedisConnector.opsForHash().entries(key);
+        // size > 1 是为了放过「防穿透空对象」（只有 id 一个字段）
+        if (!cached.isEmpty() && cached.size() > 1) {
+            return JacksonUtils.fromMap(cached, Product.class);
+        }
+        String lockKey = RedisKeyGenerator.lockProductDetail(productId);
+        RLock lock = redissonClient.getLock(lockKey);
+        try {
+            boolean isLocked = lock.tryLock(5, -1, TimeUnit.SECONDS);
+            if (!isLocked) {
+                // 没抢到锁，休眠重试，等对方把缓存写好
+                sleep(50);
+                Map<String, Object> retryMap = RedisConnector.opsForHash().entries(key);
+                if (!retryMap.isEmpty() && retryMap.size() > 1) {
+                    return JacksonUtils.fromMap(retryMap, Product.class);
+                }
+                throw ResultCode.PRODUCT_NOT_FOUND.exception();
+            }
+            // 双重检查
+            Map<String, Object> doubleCheck = RedisConnector.opsForHash().entries(key);
+            if (!CollectionUtils.isEmpty(doubleCheck) && doubleCheck.size() > 1) {
+                return JacksonUtils.fromMap(doubleCheck, Product.class);
+            }
+            Product product = productMapper.selectByProductId(productId);
+            if (Objects.isNull(product)) {
+                StringRedisConnector.opsForHash().putAll(key, Map.of(Product.Fields.id, String.valueOf(productId)));
+                StringRedisConnector.expire(key, 60, TimeUnit.SECONDS);
+                return null;
+            }
+            RedisConnector.setHashObject(key, product, redisCacheTtlProperties.getProductDetailTtl(), TimeUnit.SECONDS);
+            // 顺手把动态部分也预热，避免紧接着再查一次库
+            writeDynamic(productId, extractDynamic(product));
+            return product;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ResultCode.LOCK_ERROR.getCode(), ResultCode.LOCK_ERROR.getMessage(), ResultCode.LOCK_ERROR.getDetail(), e);
+        } finally {
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        }
+    }
+
+    /**
+     * 把库存、销量、规格库存覆盖到商品对象上。
+     * <p>
+     * 这些字段会被下单/取消随时改动，单独放在短 TTL 的 key 里，最多 60 秒旧值，
+     * 所以订单链路不需要删任何缓存。
+     *
+     * @param product 商品（可为 null）
+     */
+    private void applyDynamic(Product product) {
+        if (product == null || product.getId() == null) {
+            return;
+        }
+        ProductDynamic dynamic = readDynamic(product.getId());
+        if (dynamic == null) {
+            return;
+        }
+        product.setStock(dynamic.getStock());
+        product.setSalesCount(dynamic.getSalesCount());
+        if (product.getSpecList() != null && dynamic.getSpecStocks() != null) {
+            for (ProductSpec spec : product.getSpecList()) {
+                Integer stock = dynamic.getSpecStocks().get(spec.getId());
+                if (stock != null) {
+                    spec.setStock(stock);
+                }
+            }
+        }
+    }
+
+    /**
+     * 读取动态数据：先查缓存，未命中查库并回填
+     *
+     * @param productId 商品 id
+     * @return 动态数据，商品不存在返回 null
+     */
+    private ProductDynamic readDynamic(Long productId) {
+        String key = RedisKeyGenerator.productDynamic(productId);
+        ProductDynamic cached = RedisConnector.getHashObject(key, ProductDynamic.class);
+        if (cached != null) {
+            return cached;
+        }
+        Product product = productMapper.selectByProductId(productId);
+        if (product == null) {
+            return null;
+        }
+        ProductDynamic dynamic = extractDynamic(product);
+        writeDynamic(productId, dynamic);
+        return dynamic;
+    }
+
+    private void writeDynamic(Long productId, ProductDynamic dynamic) {
+        if (dynamic == null) {
+            return;
+        }
+        RedisConnector.setHashObject(RedisKeyGenerator.productDynamic(productId), dynamic,
+                redisCacheTtlProperties.getProductDynamicTtl(), TimeUnit.SECONDS);
+    }
+
+    /**
+     * 从商品对象里抽出会被订单改动的字段
+     *
+     * @param product 商品
+     * @return 动态数据
+     */
+    private ProductDynamic extractDynamic(Product product) {
+        Map<Long, Integer> specStocks = new HashMap<>();
+        if (product.getSpecList() != null) {
+            for (ProductSpec spec : product.getSpecList()) {
+                specStocks.put(spec.getId(), spec.getStock() == null ? 0 : spec.getStock());
+            }
+        }
+        return ProductDynamic.builder()
+                .stock(product.getStock())
+                .salesCount(product.getSalesCount())
+                .specStocks(specStocks)
+                .build();
+    }
+
+    /**
+     * 商品信息变更时清掉两个缓存：静态的（价格/名称/规格结构）和动态的（库存/销量）
+     *
+     * @param productId 商品 id
+     */
+    private void evictProductCache(Long productId) {
+        RedisConnector.delete(RedisKeyGenerator.productDetail(productId));
+        RedisConnector.delete(RedisKeyGenerator.productDynamic(productId));
+    }
+
+    /**
      * 下架商品
      * @param productId 商品id
      * @return
@@ -382,8 +465,8 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
 //            return Result.error(MessageConstant.DATA_ERROR);
             throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage(), ResultCode.DB_SAVE_FAILED.getDetail());
         }
-        String productDetailKey = RedisKeyGenerator.productDetail(productId);
-        RedisConnector.delete(productDetailKey);
+        // 下架后静态信息和库存都要重查，两个缓存一起清
+        evictProductCache(productId);
         //多余的key采取ttl自然过期策略
         syncTaskService.recordProduct(productId);
         return Result.success();
@@ -464,8 +547,8 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                     .update();
         }
 
-        String productDetailKey = RedisKeyGenerator.productDetail(updateProduct.getId());
-        RedisConnector.delete(productDetailKey);
+        // 编辑后价格/规格/库存都可能变，两个缓存一起清
+        evictProductCache(updateProduct.getId());
         //异步更新es：worker 会按 id 重新查库，避免把旧对象推给 es
         syncTaskService.recordProduct(productId);
         return Result.success();
@@ -517,23 +600,13 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
 //            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.PRODUCT_NOT_FOUND.exception();
         }
-        String key = RedisKeyGenerator.productDetail(productId);
-        Product product = RedisConnector.getHashObject(key, Product.class);
-        //redis查询数据
-        List<ProductSpec> productSpecList;
-        //如果查询不到，进行数据库查询
-        if (product != null) {
-             productSpecList =product.getSpecList();
-        } else{
-            product = productMapper.selectByProductId(productId);
-            // 商品不存在或已下架：直接返回业务错误，不要把 null 写进缓存
-            if (product == null) {
-                throw ResultCode.PRODUCT_NOT_FOUND.exception();
-            }
-            //写入缓存
-            RedisConnector.setHashObject(key, product);
-            productSpecList = product.getSpecList();
+        // 静态信息（含规格价格）+ 动态库存（短 TTL，下单后最多 60s 旧值）
+        Product product = loadStaticProduct(productId);
+        if (product == null) {
+            throw ResultCode.PRODUCT_NOT_FOUND.exception();
         }
+        applyDynamic(product);
+        List<ProductSpec> productSpecList = product.getSpecList();
         if (CollectionUtils.isEmpty(productSpecList)) {
 //            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.PRODUCT_NOT_FOUND.exception();

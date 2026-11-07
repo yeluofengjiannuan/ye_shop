@@ -8,6 +8,7 @@ import org.springframework.util.Assert;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Redis 连接工具类
@@ -41,6 +42,26 @@ public class RedisConnector {
         // 使用 ObjectMapper 转 Map，确保与 JSON 序列化行为一致
         Map<String, Object> map = objectMapper.convertValue(object, new TypeReference<>() {});
         redisTemplate.opsForHash().putAll(key, map);
+    }
+
+    /**
+     * 将对象存为 Hash 并设置过期时间。
+     * <p>
+     * 注意：直接 putAll 不会给新 key 设 TTL，漏掉 ttl 会写出「永不过期」的缓存，
+     * 所以带过期的写入统一走这个方法。
+     *
+     * @param key     缓存 key
+     * @param object  对象
+     * @param timeout 过期时间
+     * @param unit    时间单位
+     */
+    public static void setHashObject(String key, Object object, long timeout, TimeUnit unit) {
+        if (object == null || objectMapper == null) {
+            return;
+        }
+        Map<String, Object> map = objectMapper.convertValue(object, new TypeReference<>() {});
+        redisTemplate.opsForHash().putAll(key, map);
+        redisTemplate.expire(key, timeout, unit);
     }
 
     /**
