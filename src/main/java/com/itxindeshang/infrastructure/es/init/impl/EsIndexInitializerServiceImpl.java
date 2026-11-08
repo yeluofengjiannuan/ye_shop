@@ -33,12 +33,20 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
     private final ElasticsearchClient elasticsearchClient;
 
     @Override
+    public boolean productIndexExists() {
+        String indexName = EsIndexEnum.PRODUCT.getIndexName();
+        try {
+            return elasticsearchClient.indices().exists(e -> e.index(indexName)).value();
+        } catch (IOException e) {
+            throw new RuntimeException("es 商品索引存在性探测失败", e);
+        }
+    }
+
+    @Override
     public void initProductIndex() {
         String indexName = EsIndexEnum.PRODUCT.getIndexName();
         try {
-            boolean exists = elasticsearchClient.indices()
-                    .exists(e -> e.index(indexName))
-                    .value();
+            boolean exists = productIndexExists();
             if (exists) {
                 log.info("ES索引[{}]已存在，跳过初始化", indexName);
                 // 老索引上可能还挂着覆盖 updateTime 的 pipeline，启动时顺带清掉
