@@ -33,29 +33,35 @@ public class HotProductInitRunner implements ApplicationRunner {
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void run(ApplicationArguments args) {
         log.info("初始化热门商品缓存... 初始化数量{}", redisCacheCountProperties.getHotProductCacheSize());
-        List<ProductDocument> docs = productDocumentService
-                .searchLimitHotProductDocument(redisCacheCountProperties.getHotProductCacheSize());
-        String mainKey = RedisKeyGenerator.hotProductKey();
-        String copyKey = RedisKeyGenerator.copyHotProductKey();
-        String ids = docs.stream()
-                .map(doc -> String.valueOf(doc.getId()))
-                .collect(Collectors.joining(","));
-        RedisConnector.executePipelined(new SessionCallback<>() {
-            @Override
-            public <K, V> Object execute(RedisOperations<K, V> operations) {
-                RedisOperations raw = operations;
-                raw.delete(copyKey);
-                // 旧布局单独存 id 列表，这里一并清掉
-                raw.delete(RedisKeyGenerator.idListKey());
-                raw.opsForHash().put(copyKey, RedisKeyGenerator.HOT_PRODUCT_IDS_FIELD, ids);
-                for (ProductDocument doc : docs) {
-                    raw.opsForHash().put(copyKey, RedisKeyGenerator.documentIdKey(doc.getId()), doc);
+        try {
+            List<ProductDocument> docs = productDocumentService
+                    .searchLimitHotProductDocument(redisCacheCountProperties.getHotProductCacheSize());
+            String mainKey = RedisKeyGenerator.hotProductKey();
+            String copyKey = RedisKeyGenerator.copyHotProductKey();
+            String ids = docs.stream()
+                    .map(doc -> String.valueOf(doc.getId()))
+                    .collect(Collectors.joining(","));
+            RedisConnector.executePipelined(new SessionCallback<>() {
+                @Override
+                public <K, V> Object execute(RedisOperations<K, V> operations) {
+                    RedisOperations raw = operations;
+                    raw.delete(copyKey);
+                    // 旧布局单独存 id 列表，这里一并清掉
+                    raw.delete(RedisKeyGenerator.idListKey());
+                    raw.opsForHash().put(copyKey, RedisKeyGenerator.HOT_PRODUCT_IDS_FIELD, ids);
+                    for (ProductDocument doc : docs) {
+                        raw.opsForHash().put(copyKey, RedisKeyGenerator.documentIdKey(doc.getId()), doc);
+                    }
+                    return null;
                 }
-                return null;
-            }
-        });
-        // 同样用 RENAME 切换，避免启动期间读到空缓存
-        RedisConnector.rename(copyKey, mainKey);
-        log.info("初始化热门商品 redis缓存完成...");
+            });
+            // 同样用 RENAME 切换，避免启动期间读到空缓存
+            RedisConnector.rename(copyKey, mainKey);
+            log.info("初始化热门商品 redis缓存完成...");
+        } catch (Exception e) {
+            // 热门榜只是 ES 的派生视图，预热失败不该让整个应用起不来：
+            // 商品详情走 MySQL 缓存仍可用，5 分钟定时任务会在 ES 恢复后重建热门榜
+            log.error("初始化热门商品缓存失败，热门榜暂时为空，等待定时任务重建（旧值未被清空）", e);
+        }
     }
 }
