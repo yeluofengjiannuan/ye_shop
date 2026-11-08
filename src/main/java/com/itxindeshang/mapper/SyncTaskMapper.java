@@ -54,4 +54,17 @@ public interface SyncTaskMapper extends BaseMapper<SyncTask> {
                    @Param("status") int status,
                    @Param("nextRetryTime") LocalDateTime nextRetryTime,
                    @Param("lastError") String lastError);
+
+    /**
+     * 把重试耗尽的任务重新放回待执行队列。
+     * <p>
+     * 重置 retry_count 与 next_retry_time，worker 下一轮（5 秒内）就会重新处理；
+     * last_error 一并清空，避免下次失败时误读上一次的原因。
+     *
+     * @param bizType 只重投某一类；null 表示全部
+     * @return 影响行数
+     */
+    @Update("update sync_task set status = 0, retry_count = 0, next_retry_time = now(), last_error = null "
+            + "where status = 2 and (#{bizType,jdbcType=VARCHAR} is null or biz_type = #{bizType,jdbcType=VARCHAR})")
+    int requeueFailed(@Param("bizType") String bizType);
 }

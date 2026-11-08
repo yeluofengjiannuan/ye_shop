@@ -110,6 +110,13 @@ public class SyncTaskServiceImpl implements SyncTaskService {
         mqProducerUtils.sendSyncSaveProductDocument(List.of(document));
     }
 
+    @Override
+    public int requeueFailed(SyncBizTypeEnum bizType) {
+        int count = syncTaskMapper.requeueFailed(bizType == null ? null : bizType.getCode());
+        log.info("同步任务重新入队, bizType={}, 条数={}", bizType == null ? "ALL" : bizType.getCode(), count);
+        return count;
+    }
+
     private void handleFailure(SyncTask task, Exception e) {
         int retryCount = task.getRetryCount() == null ? 0 : task.getRetryCount();
         String error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

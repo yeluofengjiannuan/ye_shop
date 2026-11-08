@@ -31,4 +31,12 @@ public interface SyncTaskService {
      * @return 本次成功处理的条数
      */
     int processDueTasks();
+
+    /**
+     * 把重试耗尽（status=2）的任务重新放回待执行队列，供运维在修复依赖后重投。
+     *
+     * @param bizType 只重投某一类；null 表示全部
+     * @return 重投条数
+     */
+    int requeueFailed(SyncBizTypeEnum bizType);
 }
