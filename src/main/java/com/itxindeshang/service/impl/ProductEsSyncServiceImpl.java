@@ -99,4 +99,38 @@ public class ProductEsSyncServiceImpl implements ProductEsSyncService {
             rebuilding.set(false);
         }
     }
+
+    @Override
+    public void ensureIndexHealthy() {
+        try {
+            if (!esIndexInitializerService.productIndexExists()) {
+                rebuildFor("索引不存在");
+                return;
+            }
+            long dbCount = productMapper.selectCount(null);
+            long esCount = productDocumentService.countProductDocument();
+            if (dbCount > 0 && esCount == 0) {
+                rebuildFor("索引存在但文档数为 0，商品表 " + dbCount + " 条");
+                return;
+            }
+            if (!esIndexInitializerService.productIndexMappingMatches()) {
+                // 自动重建只会往现有索引里写文档，改不了 mapping；删索引是破坏性操作，交给人工
+                log.warn("商品索引 mapping 与代码定义不一致，自动重建无法修正；"
+                        + "请人工确认后删除索引，再调 POST /api/admin/product-sync/rebuild/es");
+            }
+        } catch (Exception e) {
+            // 定时任务里不打堆栈，避免 ES 长时间不可用时每 5 分钟刷屏
+            log.warn("商品索引健康检查失败，下一轮再试: {}", e.toString());
+        }
+    }
+
+    /**
+     * 索引不健康时自动补齐，调用方只关心"修好没有"。
+     */
+    private void rebuildFor(String reason) {
+        log.warn("商品索引需要重建（{}），开始自动重建并回填", reason);
+        EsRebuildResultVO result = rebuildAll();
+        log.warn("商品索引自动重建完成, dbCount={}, esCount={}, consistent={}",
+                result.getDbCount(), result.getEsCountAfter(), result.getConsistent());
+    }
 }

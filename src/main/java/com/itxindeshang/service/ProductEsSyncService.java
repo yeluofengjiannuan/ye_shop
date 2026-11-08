@@ -16,4 +16,12 @@ public interface ProductEsSyncService {
      * @return 重建结果统计
      */
     EsRebuildResultVO rebuildAll();
+
+    /**
+     * 索引健康检查，由定时任务每轮调用。
+     * <p>
+     * 索引不存在、或存在但一条文档都没有（库里却有商品）时自动全量重建；
+     * mapping 与代码定义不一致时只告警，因为删除索引会丢数据，这个决定留给人工。
+     */
+    void ensureIndexHealthy();
 }

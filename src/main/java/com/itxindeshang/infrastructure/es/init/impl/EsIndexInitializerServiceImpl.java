@@ -1,8 +1,11 @@
 package com.itxindeshang.infrastructure.es.init.impl;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.mapping.Property;
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
+import co.elastic.clients.elasticsearch.indices.GetMappingResponse;
 import co.elastic.clients.elasticsearch.indices.IndexSettings;
+import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord;
 import co.elastic.clients.util.ObjectBuilder;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.infrastructure.es.enums.EsIndexEnum;
@@ -12,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.function.Function;
 
 @RequiredArgsConstructor
@@ -30,6 +34,10 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
      */
     private static final String NO_PIPELINE = "_none";
 
+    private static final String IK_MAX_WORD = "ik_max_word";
+
+    private static final String IK_SMART = "ik_smart";
+
     private final ElasticsearchClient elasticsearchClient;
 
     @Override
@@ -39,6 +47,35 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
             return elasticsearchClient.indices().exists(e -> e.index(indexName)).value();
         } catch (IOException e) {
             throw new RuntimeException("es 商品索引存在性探测失败", e);
+        }
+    }
+
+    @Override
+    public boolean productIndexMappingMatches() {
+        String indexName = EsIndexEnum.PRODUCT.getIndexName();
+        try {
+            GetMappingResponse response = elasticsearchClient.indices().getMapping(g -> g.index(indexName));
+            IndexMappingRecord record = response.mappings().get(indexName);
+            if (record == null) {
+                return false;
+            }
+            Map<String, Property> properties = record.mappings().properties();
+            Property name = properties.get(ProductDocument.Fields.name);
+            Property price = properties.get(ProductDocument.Fields.price);
+            Property status = properties.get(ProductDocument.Fields.status);
+
+            boolean nameOk = name != null && name.isText()
+                    && IK_MAX_WORD.equals(name.text().analyzer())
+                    && IK_SMART.equals(name.text().searchAnalyzer());
+            boolean priceOk = price != null && price.isScaledFloat();
+            boolean statusOk = status != null && status.isKeyword();
+            if (!nameOk || !priceOk || !statusOk) {
+                log.warn("索引[{}] mapping 与代码定义不一致: nameOk={}, priceOk={}, statusOk={}",
+                        indexName, nameOk, priceOk, statusOk);
+            }
+            return nameOk && priceOk && statusOk;
+        } catch (IOException e) {
+            throw new RuntimeException("es 商品索引 mapping 查询失败", e);
         }
     }
 
@@ -63,8 +100,8 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
                                     .properties(ProductDocument.Fields.id, p -> p.long_(l -> l))
                                     .properties(ProductDocument.Fields.categoryId, p -> p.long_(l -> l))
                                     .properties(ProductDocument.Fields.name, p -> p.text(t -> t
-                                            .analyzer("ik_max_word")
-                                            .searchAnalyzer("ik_smart")
+                                            .analyzer(IK_MAX_WORD)
+                                            .searchAnalyzer(IK_SMART)
                                             .fields("keyword", k -> k.keyword(kw -> kw.ignoreAbove(256)))
                                     ))
                                     .properties(ProductDocument.Fields.image, p -> p.keyword(k -> k.index(false)))
