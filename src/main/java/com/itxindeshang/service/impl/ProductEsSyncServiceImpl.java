@@ -3,6 +3,7 @@ package com.itxindeshang.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.itxindeshang.common.mapstruct.CopyMapper;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
+import com.itxindeshang.infrastructure.es.init.EsIndexInitializerService;
 import com.itxindeshang.infrastructure.es.service.ProductDocumentService;
 import com.itxindeshang.mapper.ProductMapper;
 import com.itxindeshang.pojo.entity.Product;
@@ -34,6 +35,8 @@ public class ProductEsSyncServiceImpl implements ProductEsSyncService {
 
     private final CopyMapper copyMapper;
 
+    private final EsIndexInitializerService esIndexInitializerService;
+
     /**
      * 防止并发重建（单实例内足够；多实例部署时需换成分布式锁）
      */
@@ -52,6 +55,9 @@ public class ProductEsSyncServiceImpl implements ProductEsSyncService {
         long written = 0L;
         log.info("商品索引重建开始, 商品表行数={}", dbCount);
         try {
+            // 索引不存在就先按这里的 mapping 建出来。否则 bulk 写入会让 ES 按动态映射自动建库，
+            // name 没有 ik 分词、price 变成 float、status 变成 text，而接口照样返回 consistent=true
+            esIndexInitializerService.initProductIndex();
             while (true) {
                 List<Product> products = productMapper.selectList(
                         Wrappers.<Product>lambdaQuery()
