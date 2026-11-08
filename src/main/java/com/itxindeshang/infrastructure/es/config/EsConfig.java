@@ -48,6 +48,12 @@ public class EsConfig {
                 .setHttpClientConfigCallback(httpClientBuilder ->
                         httpClientBuilder.setDefaultCredentialsProvider(credentialsProvider)
                 )
+                // application.yml 里的 connection-timeout / socket-timeout 必须在这里落到客户端上，
+                // 否则用的是客户端默认值（socket 30s），配置写了等于没写
+                .setRequestConfigCallback(requestConfig -> requestConfig
+                        .setConnectTimeout((int) esProperties.getConnectionTimeout().toMillis())
+                        .setSocketTimeout((int) esProperties.getSocketTimeout().toMillis())
+                )
                 .build();
 
         //  LocalDateTime 序列化支持
