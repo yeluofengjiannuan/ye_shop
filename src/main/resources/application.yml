@@ -82,6 +82,15 @@ aliyun:
 shiro:
   enabled: false
 
+# 布隆过滤器（商品防穿透）
+# 容量按「商品量上限」给，配置小的后果是误判率指数上涨：1 万容量塞 1.9 万商品，
+# 误判率会从 1% 变成约 13%，甚至直接报 capacity exceeded。
+# 改容量后必须删除 Redisson 存的配置 key（{product:bloom:filter}:config）再重启才生效。
+bloom:
+  product:
+    expected-insertions: 200000
+    false-probability: 0.01
+
 netty:
   port: 8888
 
