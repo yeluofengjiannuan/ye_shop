@@ -13,6 +13,8 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/order")
 @Tag(name = "订单管理")
@@ -65,5 +67,14 @@ public class OrderController {
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "10") int pageSize) {
         return orderService.getOrderListByPage(pageName, pageNum, pageSize);
+    }
+
+    /**
+     * 查询各订单页面的订单数（列表页 tab 角标）
+     */
+    @GetMapping("/page/count")
+    @Operation(summary = "查询各订单页面的订单数 ", description = "一次返回全部/待付款/打包中/待收货/待评价各页面的订单数量")
+    public Result<Map<String, Long>> countOrderListByPage() {
+        return orderService.countOrderListByPage();
     }
 }

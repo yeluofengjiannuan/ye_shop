@@ -26,6 +26,7 @@ import com.itxindeshang.pojo.enums.OrderPageEnum;
 import com.itxindeshang.pojo.enums.OrderStatusEnum;
 import com.itxindeshang.pojo.enums.PayTypeEnum;
 import com.itxindeshang.pojo.vo.OrderAddressVO;
+import com.itxindeshang.pojo.vo.OrderStatusCountVO;
 import com.itxindeshang.pojo.vo.OrderWithItemVO;
 import com.itxindeshang.pojo.vo.ProductSpecVO;
 import com.itxindeshang.service.*;
@@ -110,7 +111,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 //            if (errorMsg != null) {
 //                return Result.error(errorMsg);
 //            }
-
             // 4. 计算金额 (总价、分摊优惠)
             calculateOrderAmount(context);
 
@@ -301,7 +301,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 //                context.setFail("优惠券信息异常");
 //                return context;
                 throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
-
             }
             // 活动窗口：固定时间券可能配置 validStart / validEnd
             LocalDateTime now = LocalDateTime.now();
@@ -713,7 +712,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 // create_time 可能相同（同一秒下单），用 id 兜底保证翻页稳定、不重不漏
                 .orderByDesc(Order::getCreateTime)
                 .orderByDesc(Order::getId);
-        List<Integer> statusCodes = statusCodesOf(orderPageEnum);
+        List<Integer> statusCodes = statusesOf(orderPageEnum).stream()
+                .map(OrderStatusEnum::getCode)
+                .toList();
         if (!statusCodes.isEmpty()) {
             query.in(Order::getStatus, statusCodes);
         }
@@ -742,21 +743,47 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     }
 
     /**
-     * 页面枚举映射到订单状态编码
+     * 页面枚举映射到订单状态
      * <p>
      * ALL 单独处理：它的 pageCode 与"待确认/已取消"等状态相同，不能按 pageCode 反查。
      *
      * @return 空集合表示不加状态条件（全部订单）
      */
-    private List<Integer> statusCodesOf(OrderPageEnum orderPageEnum) {
+    private List<OrderStatusEnum> statusesOf(OrderPageEnum orderPageEnum) {
         if (OrderPageEnum.ALL == orderPageEnum) {
             return List.of();
         }
         return Arrays.stream(OrderStatusEnum.values())
                 .filter(status -> status.getPageCode() == orderPageEnum.getPageCode())
-                .map(OrderStatusEnum::getCode)
                 .toList();
     }
 
+    /**
+     * 统计各订单页面的订单数（列表页 tab 角标）
+     * <p>
+     * 分页改造后前端拿不到全量列表，角标数字改由这里提供：一条 GROUP BY 拿到该用户各状态的数量，
+     * 再按页面枚举把状态汇总，避免 5 个 tab 各发一条 COUNT。
+     */
+    @Override
+    public Result<Map<String, Long>> countOrderListByPage() {
+        List<OrderStatusCountVO> rows = baseMapper.countByStatus(Long.valueOf(BaseContext.getUserId()));
+        Map<Integer, Long> countByStatus = rows.stream()
+                .filter(row -> row.getStatus() != null)
+                .collect(Collectors.toMap(OrderStatusCountVO::getStatus, OrderStatusCountVO::getCnt, Long::sum));
 
+        Map<String, Long> result = new LinkedHashMap<>();
+        // 全部页不加状态条件，数量就是该用户订单总数
+        result.put(OrderPageEnum.ALL.getPageKey(),
+                countByStatus.values().stream().mapToLong(Long::longValue).sum());
+        for (OrderPageEnum page : OrderPageEnum.values()) {
+            if (OrderPageEnum.ALL == page) {
+                continue;
+            }
+            long count = statusesOf(page).stream()
+                    .mapToLong(status -> countByStatus.getOrDefault(status.getCode(), 0L))
+                    .sum();
+            result.put(page.getPageKey(), count);
+        }
+        return Result.success(result);
+    }
 }
