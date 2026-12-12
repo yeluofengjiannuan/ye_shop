@@ -1,5 +1,6 @@
 package com.itxindeshang.controller.admin;
 
+import com.itxindeshang.common.constant.RoleConstant;
 import com.itxindeshang.common.result.CursorCommonEntity;
 import com.itxindeshang.common.result.CursorCommonResult;
 import com.itxindeshang.common.result.Result;
@@ -14,6 +15,7 @@ import com.itxindeshang.service.ProductService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
+import org.apache.shiro.authz.annotation.RequiresRoles;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springdoc.core.annotations.ParameterObject;
@@ -34,6 +36,7 @@ public class ProductController {
      * 新增商品
      */
     @PostMapping("/add")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result<Long> addProduct(@RequestBody @Validated ProductDTO productDTO) {
         return productService.addProduct(productDTO);
     }
@@ -68,6 +71,7 @@ public class ProductController {
      * 下架商品
      */
     @PutMapping("/offShelf")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result offShelfProduct(Long productId) {
         return productService.offShelfProduct(productId);
     }
@@ -76,6 +80,7 @@ public class ProductController {
      * 上架商品
      */
     @PutMapping("/onShelf")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result onShelfProduct(Long productId) {
         return productService.onShelfProduct(productId);
     }
@@ -84,6 +89,7 @@ public class ProductController {
      * 更新商品
      */
     @PutMapping("/update")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result<?> updateProduct(@RequestBody  @Validated ProductUpdateDTO productUpdateDTO) {
         return productService.updateProduct(productUpdateDTO);
     }
@@ -119,6 +125,7 @@ public class ProductController {
      * 管理员获取搜索关键词列表
      */
     @GetMapping("/admin/keyword/list")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result<List<ProductSearchKeyword>> getProductSearchKeywordListAdmin() {
         return productSearchKeywordService.getProductSearchKeywordListAdmin();
     }
@@ -129,6 +136,7 @@ public class ProductController {
      * @return
      */
     @PutMapping("/admin/keyword/update")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result<?> updateProductSearchListAdmin(@RequestBody List<ProductSearchKeyword> productSearchKeywordList){
         return productSearchKeywordService.updateProductSearchListAdmin(productSearchKeywordList);
     }

@@ -25,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Setter
@@ -53,21 +54,27 @@ public class CustomRealm extends AuthorizingRealm {
             log.error("授权失败：用户不存在");
             throw new UnknownAccountException(ResultCode.ACCOUNT_NOT_FOUND.getMessage());
         }
-        // 提取角色和权限
-        Set<String> roleNames = user.getSysRoleList().stream()
-                .map(SysRole::getRoleName)
-                .collect(Collectors.toSet());
-        Set<String> permNames = user.getSysPermissionList().stream()
-                .map(SysPermission::getPermName)
-                .collect(Collectors.toSet());
-
+        // Shiro 的 @RequiresRoles/@RequiresPermissions 只认编码：
         SimpleAuthorizationInfo authorizationInfo = new SimpleAuthorizationInfo();
-        authorizationInfo.setRoles(roleNames);
-        authorizationInfo.setStringPermissions(permNames);
+        authorizationInfo.setRoles(codesOf(user.getSysRoleList(), SysRole::getRoleCode));
+        authorizationInfo.setStringPermissions(codesOf(user.getSysPermissionList(), SysPermission::getPermCode));
 
         // 注意：doGetAuthorizationInfo 只有在鉴权（@RequiresRoles）时才会被调用
         // 对于普通接口，认证通过后并不会自动调用这里，所以 BaseContext 必须在认证阶段（doGetAuthenticationInfo）或 Filter 中设置
         return authorizationInfo;
+    }
+
+    /**
+     * 取编码集合：集合为空或编码为 null 时跳过，避免脏数据把鉴权打成 500
+     */
+    private static <T> Set<String> codesOf(Collection<T> items, Function<T, String> getter) {
+        if (items == null || items.isEmpty()) {
+            return Collections.emptySet();
+        }
+        return items.stream()
+                .map(getter)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
     }
 
     @Override
@@ -95,7 +102,9 @@ public class CustomRealm extends AuthorizingRealm {
             //TODO:这里就是没有检验导致出问题
             loginServiceImpl.setUserInfoToRedis(user, userInfo);
             user.setUserInfo(userInfo);
-            return new SimpleAuthenticationInfo(user, token, this.getName());
+            // 凭证必须是 token 字符串：Shiro 默认的 SimpleCredentialsMatcher 会把它和
+            // 提交上来的 JWTToken.getCredentials()（String）做 equals，传 JWTToken 对象必然不相等
+            return new SimpleAuthenticationInfo(user, tokenChecked, this.getName());
         }
         //TODO:为什么查到能出现isNotEnable
         if (!userMap.get(SysUser.Fields.isEnable).equals(CommonStatus.ACTIVE.getNumber())) {

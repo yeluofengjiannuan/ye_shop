@@ -1,5 +1,6 @@
 package com.itxindeshang.controller.admin;
 
+import com.itxindeshang.common.constant.RoleConstant;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.pojo.dto.CouponCreateDTO;
 import com.itxindeshang.pojo.entity.Coupon;
@@ -10,6 +11,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.apache.shiro.authz.annotation.RequiresRoles;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -25,6 +27,7 @@ public class CouponController {
      * 管理员分发优惠券
      */
     @PostMapping("/admin/coupon/release")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result<Long> saveCouponAdmin(@RequestBody @Valid @NotNull CouponCreateDTO couponCreateDTO) {
         return couponService.saveCouponAdmin(couponCreateDTO);
     }
@@ -41,6 +44,7 @@ public class CouponController {
      * 优惠券上架
      */
     @PutMapping("/admin/coupon/onShelf")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result<?> onShelfCoupon(Long couponId) {
         return couponService.onShlef(couponId);
     }
@@ -49,6 +53,7 @@ public class CouponController {
      * 优惠券下架
      */
     @PutMapping("/admin/coupon/offShelf")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result<?> offShelfCoupon(Long couponId) {
         return couponService.offShelf(couponId);
     }

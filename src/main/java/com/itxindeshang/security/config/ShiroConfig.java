@@ -145,6 +145,13 @@ public class ShiroConfig {
         filterChainDefinitionMap.put("/api/banner/list", "anon");
         filterChainDefinitionMap.put("/api/product/detail", "optionalJwt");
         filterChainDefinitionMap.put("/api/product/brief/list", "optionalJwt");
+        // 后台写接口必须先过 jwt（否则 Subject 没有 principal，@RequiresRoles 一律 401），
+        // 这些规则要排在下面 /api/product/** 的 anon 之前
+        filterChainDefinitionMap.put("/api/product/add", "jwt");
+        filterChainDefinitionMap.put("/api/product/update", "jwt");
+        filterChainDefinitionMap.put("/api/product/onShelf", "jwt");
+        filterChainDefinitionMap.put("/api/product/offShelf", "jwt");
+        filterChainDefinitionMap.put("/api/product/admin/**", "jwt");
         filterChainDefinitionMap.put("/api/product/**", "anon");
 
         filterChainDefinitionMap.put("/api/category/**", "anon");

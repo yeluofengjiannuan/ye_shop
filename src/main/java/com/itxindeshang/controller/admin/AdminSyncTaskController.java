@@ -1,5 +1,6 @@
 package com.itxindeshang.controller.admin;
 
+import com.itxindeshang.common.constant.RoleConstant;
 import com.itxindeshang.common.exception.BusinessException;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.common.result.ResultCode;
@@ -8,6 +9,7 @@ import com.itxindeshang.service.SyncTaskService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
+import org.apache.shiro.authz.annotation.RequiresRoles;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -17,10 +19,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 同步任务运维接口
  * <p>
  * 路径放在 /api/admin 下，走 Shiro 的 /** = jwt 规则（/api/product/** 是 anon）。
- * TODO: 角色体系落地后补 @RequiresRoles("超级管理员")
+ * 角色：类上 @RequiresRoles 限制只有 ROLE_ADMIN 能调用。
  */
 @RestController
 @RequestMapping("/api/admin/sync-task")
+@RequiresRoles(RoleConstant.ADMIN)
 @Tag(name = "同步任务运维")
 public class AdminSyncTaskController {
 

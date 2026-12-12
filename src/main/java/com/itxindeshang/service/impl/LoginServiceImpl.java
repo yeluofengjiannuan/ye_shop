@@ -2,6 +2,7 @@ package com.itxindeshang.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.itxindeshang.common.constant.JWTTokenClaimsConstant;
+import com.itxindeshang.common.constant.RoleConstant;
 import com.itxindeshang.common.mapstruct.CopyMapper;
 import com.itxindeshang.common.result.LoginInfo;
 import com.itxindeshang.common.result.Result;
@@ -14,7 +15,6 @@ import com.itxindeshang.pojo.UserInfo;
 import com.itxindeshang.pojo.dto.UserDTO;
 import com.itxindeshang.pojo.entity.SysUser;
 import com.itxindeshang.pojo.enums.CommonStatus;
-import com.itxindeshang.pojo.enums.UserRoleEnum;
 import com.itxindeshang.properties.JWTProperties;
 import com.itxindeshang.security.token.JWTToken;
 import com.itxindeshang.service.LoginService;
@@ -110,7 +110,7 @@ public class LoginServiceImpl extends ServiceImpl<UserMapper, SysUser> implement
 //            return Result.error(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
             throw ResultCode.DB_SAVE_FAILED.exception();
         }
-        sysUserMapper.insertSysUserConnectSysRole(userNew.getId(), UserRoleEnum.ROLE_BUYER.getId());
+        sysUserMapper.insertSysUserConnectSysRole(userNew.getId(), RoleConstant.USER_ROLE_ID);
         return Result.success();
     }
 

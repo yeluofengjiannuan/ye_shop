@@ -1,10 +1,12 @@
 package com.itxindeshang.controller.admin;
 
+import com.itxindeshang.common.constant.RoleConstant;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.pojo.dto.CategoryDTO;
 import com.itxindeshang.service.CategoryService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
+import org.apache.shiro.authz.annotation.RequiresRoles;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -31,6 +33,7 @@ public class CategoryController {
      * @return
      */
     @PostMapping("/admin/category/add")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result addCategory(@RequestBody CategoryDTO categoryDTO) {
         return categoryService.addCategory(categoryDTO);
     }
@@ -42,6 +45,7 @@ public class CategoryController {
      * @return
      */
     @DeleteMapping("/admin/category/{categoryId}")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result deleteCategory(@PathVariable Long categoryId) {
         return categoryService.deleteById(categoryId);
     }
@@ -53,6 +57,7 @@ public class CategoryController {
      * @return
      */
     @PostMapping("/admin/category/{categoryId}")
+    @RequiresRoles(RoleConstant.ADMIN)
     public Result updateCategory(@PathVariable Long categoryId, @RequestBody CategoryDTO categoryDTO) {
         return categoryService.updateCategory(categoryId, categoryDTO);
     }
