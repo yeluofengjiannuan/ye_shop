@@ -9,7 +9,6 @@ redis:
       product-view-ttl: 86400 #商品浏览量缓存
       order-ttl: 900 #订单取消时间，15分钟
       cart-ttl: 86400 #购物车缓存
-      order-user-ttl: 1800 #用户订单缓存时间
       coupon-user-ttl: 1800 #用户持有优惠券缓存时间
 
     count:

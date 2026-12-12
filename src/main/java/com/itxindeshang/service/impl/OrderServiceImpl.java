@@ -1,22 +1,20 @@
 package com.itxindeshang.service.impl;
 
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.CollectionUtils;
-import com.baomidou.mybatisplus.core.toolkit.StringUtils;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.itxindeshang.common.generator.SnowflakeIdGenerator;
 import com.itxindeshang.common.mapstruct.CopyMapper;
+import com.itxindeshang.common.result.PageResult;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.common.result.ResultCode;
 import com.itxindeshang.common.result.StockCheckResult;
 import com.itxindeshang.context.BaseContext;
 import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
-import com.itxindeshang.infrastructure.redis.connect.StringRedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
-import com.itxindeshang.infrastructure.redis.properties.RedisCacheTtlProperties;
 import com.itxindeshang.job.delay.CancelUnpaidOrderDelayJob;
 import com.itxindeshang.mapper.CouponUserMapper;
 import com.itxindeshang.mapper.OrderMapper;
@@ -41,7 +39,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -79,18 +76,17 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     private SyncTaskService syncTaskService;
 
     @Resource
-    private ObjectMapper objectMapper;
-
-    @Resource
-    private RedisCacheTtlProperties redisCacheTtlProperties;
-
-    @Resource
     private CouponUserMapper couponUserMapper;
 
     /**
      * 订单号冲突最大重试次数（订单号由雪花算法生成，正常不会冲突，这里只做兜底）
      */
     private static final int ORDER_NO_MAX_RETRY = 3;
+
+    /**
+     * 订单列表每页最大条数，防止前端传 pageSize=100000 把整表捞出来
+     */
+    private static final int ORDER_PAGE_MAX_SIZE = 50;
 
     /**
      * 新增订单
@@ -124,9 +120,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             // 6. 后置动作 (发消息)
             cancelUnpaidOrderDelayJob.setUnpaidOrderNoToDelayQueue(context.getOrder().getOrderNo());
             String userId = BaseContext.getUserId();
-            //删除用户订单缓存
-            String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
-            StringRedisConnector.delete(userOrderKey);
             //下单锁了券，用户券列表里的可用/锁定数量变了，清掉列表缓存
             if (orderDTO.getCouponUserId() != null) {
                 couponUserService.evictUserListCache(Long.valueOf(userId));
@@ -165,9 +158,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         //这里加什么判断啊
         cancelUnpaidOrderDelayJob.cancelOrder(orderNo,cancelReason);
         //取消的情形需要多样考虑，根据订单情况考虑是取消，或者说取消要退钱，status==7是处理售后这里估计就可以是退款
-        String userId = BaseContext.getUserId();
-        String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
-        StringRedisConnector.delete(userOrderKey);
         return Result.success();
     }
 
@@ -206,9 +196,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         // 同事务完成支付副作用：券核销、销量累加、商品同步任务
         applyPaySuccessSideEffects(order);
         cancelUnpaidOrderDelayJob.setPaidOrderNoToCancelDelayQueue(orderNo);
-        String userId = BaseContext.getUserId();
-        String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
-        StringRedisConnector.delete(userOrderKey);
         return Result.success();
     }
 
@@ -706,63 +693,69 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     }
 
     /**
-     * 查询指定页面订单
+     * 查询指定页面订单（分页）
+     * <p>
+     * 状态条件、分页、排序全部下推给数据库。原先是一次查出该用户全部订单再在内存里过滤，
+     * 订单越多越慢，整包列表还要缓存 30 分钟，状态一变就得在 4 个地方删缓存，漏一处就脏。
+     *
      * @param pageName 订单类型参数
+     * @param pageNum  页码（从 1 开始）
+     * @param pageSize 每页数量
      */
     @Override
-    public Result<List<OrderWithItemVO>> getOrderListByPage(String pageName) {
-        String userId = BaseContext.getUserId();
-        OrderPageEnum orderPageEnum = OrderPageEnum.getByPageKey(pageName);
+    public Result<PageResult<OrderWithItemVO>> getOrderListByPage(String pageName, int pageNum, int pageSize) {
+        OrderPageEnum orderPageEnum = parsePage(pageName);
+        int safePageNum = Math.max(pageNum, 1);
+        int safePageSize = Math.min(Math.max(pageSize, 1), ORDER_PAGE_MAX_SIZE);
 
-        String userOrderKey = RedisKeyGenerator.userOrderKey(userId);
-        String jsonStr = StringRedisConnector.opsForValue().get(userOrderKey);
-
-        List<Order> userAllOrder = null; // null 表示缓存未命中
-        //解析缓存
-        if (StringUtils.isNotBlank(jsonStr)) {
-            try {
-                userAllOrder = objectMapper.readValue(jsonStr, new TypeReference<List<Order>>() {});
-            } catch (JsonProcessingException e) {
-                log.error("解析用户订单缓存异常,key={}", userOrderKey, e);
-                userAllOrder = null; // 解析失败，回源
-            }
+        LambdaQueryWrapper<Order> query = Wrappers.<Order>lambdaQuery()
+                .eq(Order::getUserId, Long.valueOf(BaseContext.getUserId()))
+                // create_time 可能相同（同一秒下单），用 id 兜底保证翻页稳定、不重不漏
+                .orderByDesc(Order::getCreateTime)
+                .orderByDesc(Order::getId);
+        List<Integer> statusCodes = statusCodesOf(orderPageEnum);
+        if (!statusCodes.isEmpty()) {
+            query.in(Order::getStatus, statusCodes);
         }
 
-        // 缓存命中（包括命中空缓存 "[]"），直接返回
-        if (userAllOrder != null) {
-            return buildResult(userAllOrder, orderPageEnum);
-        }
-
-        // 缓存未命中，查库
-        userAllOrder = lambdaQuery().eq(Order::getUserId, Long.valueOf(userId)).list();
-
-        // 写缓存：有数据 30 分钟，空数据 5 分钟
-        try {
-            String json = objectMapper.writeValueAsString(userAllOrder);
-            long ttl = CollectionUtils.isEmpty(userAllOrder) ? 30 : redisCacheTtlProperties.getOrderUserTtl() ;
-            StringRedisConnector.opsForValue().set(userOrderKey, json, ttl, TimeUnit.SECONDS);
-        } catch (JsonProcessingException e) {
-            log.error("写入用户订单缓存序列化异常,key={}", userOrderKey, e);
-        }
-        return buildResult(userAllOrder, orderPageEnum);
+        Page<Order> pagedOrders = page(new Page<>(safePageNum, safePageSize), query);
+        List<OrderWithItemVO> list = pagedOrders.getRecords().stream()
+                .map(copyMapper::orderToOrderWithItemVO)
+                .toList();
+        return Result.success(PageResult.<OrderWithItemVO>builder()
+                .list(list)
+                .total(pagedOrders.getTotal())
+                .pageNum(safePageNum)
+                .pageSize(safePageSize)
+                .build());
     }
 
     /**
-     * 构建订单页面返回方法
-     * @param orders 订单集合
-     * @param orderPageEnum 订单页面枚举
+     * 解析页面标识，非法值转成 1001 参数错误（而不是 500）
      */
-    private Result<List<OrderWithItemVO>> buildResult(List<Order> orders, OrderPageEnum orderPageEnum) {
-        List<Order> filtered = orders;
-        if (!OrderPageEnum.ALL.equals(orderPageEnum)) {
-            filtered = orders.stream()
-                    .filter(o -> o.getStatus().getPageCode() == orderPageEnum.getPageCode())
-                    .toList();
+    private OrderPageEnum parsePage(String pageName) {
+        try {
+            return OrderPageEnum.getByPageKey(pageName);
+        } catch (IllegalArgumentException e) {
+            throw ResultCode.PARAM_INVALID.exception("无效的订单页面: " + pageName);
         }
-        List<OrderWithItemVO> vos = filtered.stream()
-                .map(o -> copyMapper.orderToOrderWithItemVO(o))
+    }
+
+    /**
+     * 页面枚举映射到订单状态编码
+     * <p>
+     * ALL 单独处理：它的 pageCode 与"待确认/已取消"等状态相同，不能按 pageCode 反查。
+     *
+     * @return 空集合表示不加状态条件（全部订单）
+     */
+    private List<Integer> statusCodesOf(OrderPageEnum orderPageEnum) {
+        if (OrderPageEnum.ALL == orderPageEnum) {
+            return List.of();
+        }
+        return Arrays.stream(OrderStatusEnum.values())
+                .filter(status -> status.getPageCode() == orderPageEnum.getPageCode())
+                .map(OrderStatusEnum::getCode)
                 .toList();
-        return Result.success(vos);
     }
 
 

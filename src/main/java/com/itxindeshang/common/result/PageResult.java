@@ -11,29 +11,31 @@ import java.util.List;
 
 /**
  * 分页结果封装类
+ *
+ * @param <T> 每页记录的类型
  */
 @Builder
 @Data
 @AllArgsConstructor
 @NoArgsConstructor
-public class PageResult {
+public class PageResult<T> {
     @Schema(name = "分页封装列表")
-    List<?> list;
+    private List<T> list;
 
     @Schema(name = "封装总数量")
-    Long total;
+    private Long total;
 
     @Schema(name = "当前页码,默认值:1")
-    Integer pageNum = 1;
+    private Integer pageNum = 1;
 
     @Schema(name = "每页数量,默认值:10")
-    Integer pageSize = 10;
+    private Integer pageSize = 10;
 
     /**
      * 自动计算,无需传入
      */
     @Schema(name = "总页数")
-    Long totalPages;
+    private Long totalPages;
 
 
     public Long getTotalPages() {

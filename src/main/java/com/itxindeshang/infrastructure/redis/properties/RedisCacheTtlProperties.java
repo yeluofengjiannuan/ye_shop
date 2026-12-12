@@ -22,7 +22,5 @@ public class RedisCacheTtlProperties {
 
     private long orderTtl;
 
-    private long orderUserTtl;
-
     private long couponUserTtl;
 }

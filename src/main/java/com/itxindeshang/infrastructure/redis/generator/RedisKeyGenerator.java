@@ -227,15 +227,6 @@ public class RedisKeyGenerator {
     }
 
     /**
-     * orderKey
-     * order: + detail: + orderNo: + orderNo
-     * @param orderNo 订单号
-     */
-    public static String orderKey(String orderNo) {
-        return RedisConstant.PREFIX_ORDER + RedisConstant.DETAIL+RedisConstant.ORDERNO +orderNo;
-    }
-
-    /**
      * BucketSign
      *  bucket:sign: +product:+ hot
      */
@@ -366,13 +357,5 @@ public class RedisKeyGenerator {
      */
     public static String banner() {
         return RedisConstant.PREFIX_BANNER + RedisConstant.ALL;
-    }
-
-    /**
-     * userOrderKey
-     * order: +all +: + userId
-     */
-    public static String userOrderKey(String userId) {
-        return RedisConstant.PREFIX_ORDER +RedisConstant.ALL +":" +userId;
     }
 }

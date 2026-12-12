@@ -37,14 +37,14 @@ public class ChatController {
 
     @GetMapping("/history/{contactId}")
     @Operation(summary = "分页获取与某人的聊天历史")
-    public Result<PageResult> getChatHistory(
+    public Result<PageResult<ChatMessage>> getChatHistory(
             @PathVariable Long contactId,
             @RequestParam(defaultValue = "1") Integer page,
             @RequestParam(defaultValue = "20") Integer size) {
         Long userId = Long.valueOf(BaseContext.getUserId());
         Page<ChatMessage> chatPage = chatService.getChatHistory(userId, contactId, page, size);
 
-        PageResult result = PageResult.builder()
+        PageResult<ChatMessage> result = PageResult.<ChatMessage>builder()
                 .list(chatPage.getRecords())
                 .total(chatPage.getTotal())
                 .pageNum(page)

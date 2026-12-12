@@ -1,12 +1,6 @@
 package com.itxindeshang.job.delay;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
-import com.itxindeshang.infrastructure.redis.connect.StringRedisConnector;
-import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
 import com.itxindeshang.infrastructure.redis.properties.RedisCacheTtlProperties;
-import com.itxindeshang.mapper.OrderMapper;
-import com.itxindeshang.pojo.entity.Order;
 import com.itxindeshang.service.OrderCancelService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
@@ -34,9 +28,6 @@ public class CancelUnpaidOrderDelayJob implements DisposableBean {
     @Qualifier("cancelUnpaidOrderExecutor")
     @Resource
     private Executor threadPool;
-
-    @Resource
-    private OrderMapper orderMapper;
 
     @Resource
     private OrderCancelService orderCancelService;
@@ -112,14 +103,6 @@ public class CancelUnpaidOrderDelayJob implements DisposableBean {
         if (!cancelled) {
             log.info("订单 {} 无需取消（可能已支付、已取消或不存在），跳过", orderNo);
             return;
-        }
-        // 2. 事务已提交，再清缓存
-        // 超时取消跑在后台线程，没有登录上下文，用户信息必须从订单本身取
-        Order order = orderMapper.selectOne(
-                new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
-        RedisConnector.delete(RedisKeyGenerator.orderKey(orderNo));
-        if (order != null) {
-            StringRedisConnector.delete(RedisKeyGenerator.userOrderKey(String.valueOf(order.getUserId())));
         }
         log.info("订单取消成功，orderNo: {}, reason: {}", orderNo, reason);
     }

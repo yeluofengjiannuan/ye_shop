@@ -1,5 +1,6 @@
 package com.itxindeshang.controller.admin;
 
+import com.itxindeshang.common.result.PageResult;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.pojo.dto.OrderDTO;
 import com.itxindeshang.pojo.vo.OrderWithItemVO;
@@ -11,8 +12,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/order")
@@ -54,13 +53,17 @@ public class OrderController {
     }
 
     /**
-     * 查询指定页面订单列表
-     * @param pageName
-     * @return
+     * 查询指定页面订单列表（分页）
+     * @param pageName 订单页面标识，如 allPage / pendingPayPage
+     * @param pageNum  页码，从 1 开始
+     * @param pageSize 每页数量，最大 50
      */
     @GetMapping("/page/list")
-    @Operation(summary = "查询指定页面订单列表 ", description = "传入指定页面名,查询出订单列表")
-    public Result<List<OrderWithItemVO>> getOrderListByPage(@RequestParam @NotBlank String pageName) {
-        return orderService.getOrderListByPage(pageName);
+    @Operation(summary = "查询指定页面订单列表 ", description = "传入页面名、页码、每页数量，分页查询订单列表")
+    public Result<PageResult<OrderWithItemVO>> getOrderListByPage(
+            @RequestParam @NotBlank String pageName,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize) {
+        return orderService.getOrderListByPage(pageName, pageNum, pageSize);
     }
 }

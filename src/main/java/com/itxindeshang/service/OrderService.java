@@ -1,13 +1,12 @@
 package com.itxindeshang.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.itxindeshang.common.result.PageResult;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.pojo.dto.OrderDTO;
 import com.itxindeshang.pojo.entity.Order;
 import com.itxindeshang.pojo.vo.OrderWithItemVO;
 import jakarta.validation.constraints.NotBlank;
-
-import java.util.List;
 
 public interface OrderService extends IService<Order> {
     Result<OrderWithItemVO> insertOrder(OrderDTO orderDTO);
@@ -18,5 +17,5 @@ public interface OrderService extends IService<Order> {
 
     Result<OrderWithItemVO> getOrderDesc(@NotBlank String orderNo);
 
-    Result<List<OrderWithItemVO>> getOrderListByPage(@NotBlank String pageName);
+    Result<PageResult<OrderWithItemVO>> getOrderListByPage(@NotBlank String pageName, int pageNum, int pageSize);
 }
