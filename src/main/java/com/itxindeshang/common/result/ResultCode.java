@@ -32,6 +32,8 @@ public enum ResultCode {
     PARAM_INVALID(1001, "参数不合法，请检查后重试", ""),
     /** 缺少必填参数（Controller 层缺少 @RequestParam 触发） */
     MISSING_REQUIRED_PARAM(1002, "缺少必填参数，请检查后重试", ""),
+    /** 路径不存在：没有匹配到任何 handler，或静态资源缺失（HTTP 404） */
+    NOT_FOUND(1404, "请求的接口不存在", "NoResourceFoundException：未匹配到 handler 或静态资源"),
 
     // ==================== 2xxx 认证/授权 ====================
     NO_TOKEN(2001, "用户未登录，请先登录", ""),

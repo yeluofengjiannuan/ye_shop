@@ -7,6 +7,7 @@ import co.elastic.clients.elasticsearch.indices.GetMappingResponse;
 import co.elastic.clients.elasticsearch.indices.IndexSettings;
 import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord;
 import co.elastic.clients.util.ObjectBuilder;
+import com.itxindeshang.common.exception.EsUnavailableException;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.infrastructure.es.enums.EsIndexEnum;
 import com.itxindeshang.infrastructure.es.init.EsIndexInitializerService;
@@ -46,7 +47,7 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
         try {
             return elasticsearchClient.indices().exists(e -> e.index(indexName)).value();
         } catch (IOException e) {
-            throw new RuntimeException("es 商品索引存在性探测失败", e);
+            throw new EsUnavailableException("es 商品索引存在性探测失败", e);
         }
     }
 
@@ -75,7 +76,7 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
             }
             return nameOk && priceOk && statusOk;
         } catch (IOException e) {
-            throw new RuntimeException("es 商品索引 mapping 查询失败", e);
+            throw new EsUnavailableException("es 商品索引 mapping 查询失败", e);
         }
     }
 
@@ -123,7 +124,7 @@ public class EsIndexInitializerServiceImpl implements EsIndexInitializerService 
             log.info("ES索引[{}]初始化成功", indexName);
         } catch (IOException e) {
             log.error("ES索引[{}]初始化失败", indexName, e);
-            throw new RuntimeException("商品 ES文档初始化异常", e);
+            throw new EsUnavailableException("商品 ES文档初始化异常", e);
         }
     }
 

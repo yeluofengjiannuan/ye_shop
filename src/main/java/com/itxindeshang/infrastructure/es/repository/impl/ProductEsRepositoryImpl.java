@@ -10,6 +10,7 @@ import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import com.itxindeshang.common.exception.EsUnavailableException;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.infrastructure.es.enums.EsIndexEnum;
 import com.itxindeshang.infrastructure.es.repository.ProductEsRepository;
@@ -80,7 +81,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("es 游标 limit 查询失败",e);
+            throw new EsUnavailableException("es 游标 limit 查询失败",e);
         }
     }
 
@@ -131,7 +132,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("es 游标 limit 查询失败",e);
+            throw new EsUnavailableException("es 游标 limit 查询失败",e);
         }
 
     }
@@ -163,7 +164,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("es 字段排序查询失败 ");
+            throw new EsUnavailableException("es 字段排序查询失败 ");
         }
 
     }
@@ -200,7 +201,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("ES 按名称搜索商品失败", e);
+            throw new EsUnavailableException("ES 按名称搜索商品失败", e);
         }
     }
 
@@ -225,15 +226,15 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                             .source(src -> src.filter(f -> f.includes(ProductDocument.Fields.id)))
                     , ProductDocument.class);
             if (searchResponse.hits().total() != null && searchResponse.hits().total().value() == 0) {
-                throw new RuntimeException("es 商品数据数量为 0 ,未初始化数据...");
+                throw new EsUnavailableException("es 商品数据数量为 0 ,未初始化数据...");
             }
             ProductDocument maxIdProductDocument = searchResponse.hits().hits().get(0).source();
             if (Objects.isNull(maxIdProductDocument)){
-                throw new RuntimeException("es 最大id 商品文档数据异常 ");
+                throw new EsUnavailableException("es 最大id 商品文档数据异常 ");
             }
             return maxIdProductDocument.getId();
         } catch (IOException e) {
-            throw new RuntimeException("查询ES最大ID失败", e);
+            throw new EsUnavailableException("查询ES最大ID失败", e);
         }
 
     }
@@ -262,7 +263,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .collect(Collectors.toList());
 
         } catch (IOException e) {
-            throw new RuntimeException("ES商品查询异常", e);
+            throw new EsUnavailableException("ES商品查询异常", e);
         }
 
     }
@@ -297,7 +298,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("ES 根据id集合查询商品失败", e);
+            throw new EsUnavailableException("ES 根据id集合查询商品失败", e);
         }
     }
 
@@ -346,7 +347,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("es 游标 limit 查询失败");
+            throw new EsUnavailableException("es 游标 limit 查询失败");
         }
 
     }
@@ -373,7 +374,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("ES 批量根据ID查询失败", e);
+            throw new EsUnavailableException("ES 批量根据ID查询失败", e);
         }
 
 
@@ -414,10 +415,10 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     }
                 }
                 log.error("ES 批量保存部分失败, 失败数={}, 失败 id={}", failedIds.size(), failedIds);
-                throw new RuntimeException("ES 批量保存商品存在失败文档: " + failedIds);
+                throw new EsUnavailableException("ES 批量保存商品存在失败文档: " + failedIds);
             }
         } catch (IOException e) {
-            throw new RuntimeException("ES 批量保存商品失败", e);
+            throw new EsUnavailableException("ES 批量保存商品失败", e);
         }
     }
 
@@ -431,7 +432,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
         try {
             return esClient.count(c -> c.index(EsIndexEnum.PRODUCT.getIndexName())).count();
         } catch (IOException e) {
-            throw new RuntimeException("ES 统计商品文档数量失败", e);
+            throw new EsUnavailableException("ES 统计商品文档数量失败", e);
         }
     }
 
@@ -443,7 +444,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
         try {
             esClient.indices().refresh(r -> r.index(EsIndexEnum.PRODUCT.getIndexName()));
         } catch (IOException e) {
-            throw new RuntimeException("ES 刷新商品索引失败", e);
+            throw new EsUnavailableException("ES 刷新商品索引失败", e);
         }
     }
 
@@ -477,7 +478,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("es 首次游标 limit 查询失败");
+            throw new EsUnavailableException("es 首次游标 limit 查询失败");
         }
 
     }
@@ -535,7 +536,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("es 游标 limit 查询失败");
+            throw new EsUnavailableException("es 游标 limit 查询失败");
         }
 
     }
@@ -585,7 +586,7 @@ public class ProductEsRepositoryImpl implements ProductEsRepository {
                     .map(Hit::source)
                     .collect(Collectors.toList());
         } catch (IOException e) {
-            throw new RuntimeException("es 首次游标 limit 查询失败");
+            throw new EsUnavailableException("es 首次游标 limit 查询失败");
         }
 
 

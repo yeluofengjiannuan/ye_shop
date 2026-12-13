@@ -2,6 +2,7 @@ package com.itxindeshang.infrastructure.es.service.impl;
 
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import com.itxindeshang.common.exception.EsUnavailableException;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.infrastructure.es.enums.EsIndexEnum;
 import com.itxindeshang.infrastructure.es.repository.ProductEsRepository;
@@ -46,7 +47,7 @@ public class ProductDocumentServiceImpl implements ProductDocumentService {
             log.info("商品同步到ES成功, productId={}", doc.getId());
         } catch (IOException e) {
             log.error("商品同步到ES失败, productId={}", doc.getId(), e);
-            throw new RuntimeException("ES写入失败", e);
+            throw new EsUnavailableException("ES写入失败", e);
         }
     }
 
@@ -64,7 +65,7 @@ public class ProductDocumentServiceImpl implements ProductDocumentService {
             log.info("ES更新商品状态成功, productId={}, status={}", productId,status);
         } catch (IOException e) {
             log.error("ES更新商品状态失败, productId={}", productId, e);
-            throw new RuntimeException("ES更新状态失败", e);
+            throw new EsUnavailableException("ES更新状态失败", e);
         }
     }
 

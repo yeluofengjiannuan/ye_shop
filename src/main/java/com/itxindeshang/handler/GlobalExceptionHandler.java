@@ -1,6 +1,7 @@
 package com.itxindeshang.handler;
 
 import com.itxindeshang.common.exception.BusinessException;
+import com.itxindeshang.common.exception.EsUnavailableException;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.common.result.ResultCode;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
 
@@ -96,6 +98,22 @@ public class GlobalExceptionHandler {
     public Result<?> handleException(Exception e) {
         log.error("未捕获异常", e);
         return Result.error(HttpResponseStatus.INTERNAL_SERVER_ERROR.code(), ResultCode.SYSTEM_ERROR.getCode(), ResultCode.SYSTEM_ERROR.getMessage());
+    }
+
+    // 外部依赖（ES）不可用：HTTP 503 + 9002，让前端知道是依赖故障可以重试，而不是当 500 吞掉
+    // 日志只打 message + cause：ES 真挂了每个请求都带全栈会把日志刷爆
+    @ExceptionHandler(EsUnavailableException.class)
+    public Result<?> handleEsUnavailable(EsUnavailableException e) {
+        log.warn("ES 不可用: {}, cause={}", e.getMessage(),
+                e.getCause() == null ? "-" : e.getCause().toString());
+        return Result.error(HttpResponseStatus.SERVICE_UNAVAILABLE.code(), ResultCode.SYSTEM_BUSY.getCode(), ResultCode.SYSTEM_BUSY.getMessage());
+    }
+
+    // 路径不存在：HTTP 404 + code 1404（不加这条会掉进下面的 Exception 兜底，返回 500）
+    @ExceptionHandler(NoResourceFoundException.class)
+    public Result<?> handleNoResourceFound(NoResourceFoundException e) {
+        log.warn("路径不存在: {}", e.getResourcePath());
+        return Result.error(HttpResponseStatus.NOT_FOUND.code(), ResultCode.NOT_FOUND.getCode(), ResultCode.NOT_FOUND.getMessage());
     }
 
     @ExceptionHandler(DuplicateKeyException.class)
