@@ -179,7 +179,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         Long sortId = cursorCommonEntity.getSortId();
         String sortType = cursorCommonEntity.getSortType();
         String sortValue = cursorCommonEntity.getSortValue();
-        ProductSortTypeEnum productSortTypeEnum = ProductSortTypeEnum.getByValue(sortType);
+        ProductSortTypeEnum productSortTypeEnum = parseSortType(sortType);
         //上一次查询的最后值/定位
         Integer querySize = cursorCommonEntity.getQuerySize();
         //通过es查询
@@ -203,7 +203,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         Long sortId = cursorCommonEntity.getSortId();
         String sortValue = cursorCommonEntity.getSortValue();
         //将sortType转成枚举
-        ProductSortTypeEnum productSortTypeEnum = ProductSortTypeEnum.getByValue(sortType);
+        ProductSortTypeEnum productSortTypeEnum = parseSortType(sortType);
         //对sortValue进行格式化
         sortValue = ProductSortTypeEnum.filterFormatSortValue(productSortTypeEnum, sortValue);
         //es查询
@@ -211,6 +211,20 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                 querySize, productSortTypeEnum, sortValue, sortId, keyword);
         List<SimpleProductVO> queryList =productDocuments.stream().map(copyMapper::ProductDocumentToSimpleProductVO).toList();
         return getCursorCommonResult(queryList,querySize, productSortTypeEnum, sortType);
+    }
+
+    /**
+     * 解析排序方式，非法值转成 1001 参数错误
+     * <p>
+     * ProductSortTypeEnum.getByValue 抛的是 IllegalArgumentException，
+     * 不在这里接住就会掉进全局 500 兜底，前端看到「服务器异常」，实际只是参数传错。
+     */
+    private ProductSortTypeEnum parseSortType(String sortType) {
+        try {
+            return ProductSortTypeEnum.getByValue(sortType);
+        } catch (IllegalArgumentException e) {
+            throw ResultCode.PARAM_INVALID.exception("无效的排序方式: " + sortType);
+        }
     }
 
     /**
