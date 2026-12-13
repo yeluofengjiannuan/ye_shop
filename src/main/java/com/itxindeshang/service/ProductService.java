@@ -20,14 +20,14 @@ public interface ProductService extends IService<Product> {
 
     Result<CursorCommonResult> searchProductList(@Valid CursorCommonEntity cursorCommonEntity, String keyword);
 
-    Result getProductDetail(Long productId,boolean isLogin);
+    Result<Product> getProductDetail(Long productId,boolean isLogin);
 
 
-    Result offShelfProduct(Long productId);
+    Result<Void> offShelfProduct(Long productId);
 
-    Result onShelfProduct(Long productId);
+    Result<Void> onShelfProduct(Long productId);
 
-    Result updateProduct(ProductUpdateDTO productUpdateDTO);
+    Result<?> updateProduct(ProductUpdateDTO productUpdateDTO);
 
     int countByIds(List<Long> productIds);
 

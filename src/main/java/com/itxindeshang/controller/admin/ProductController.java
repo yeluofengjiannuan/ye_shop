@@ -8,6 +8,7 @@ import com.itxindeshang.common.result.SimpleCursorCommonResult;
 import com.itxindeshang.infrastructure.es.document.ProductDocument;
 import com.itxindeshang.pojo.dto.ProductDTO;
 import com.itxindeshang.pojo.dto.ProductUpdateDTO;
+import com.itxindeshang.pojo.entity.Product;
 import com.itxindeshang.pojo.entity.ProductSearchKeyword;
 import com.itxindeshang.pojo.vo.SimpleProductVO;
 import com.itxindeshang.service.ProductSearchKeywordService;
@@ -63,7 +64,7 @@ public class ProductController {
      * 获取商品详情
      */
     @GetMapping("/detail")
-    public Result getProductDetail(Long productId,@RequestParam(value = "isLogin" , defaultValue = "false")boolean isLogin) {
+    public Result<Product> getProductDetail(Long productId,@RequestParam(value = "isLogin" , defaultValue = "false")boolean isLogin) {
         return productService.getProductDetail(productId,  isLogin);
     }
 
@@ -72,7 +73,7 @@ public class ProductController {
      */
     @PutMapping("/offShelf")
     @RequiresRoles(RoleConstant.ADMIN)
-    public Result offShelfProduct(Long productId) {
+    public Result<Void> offShelfProduct(Long productId) {
         return productService.offShelfProduct(productId);
     }
 
@@ -81,7 +82,7 @@ public class ProductController {
      */
     @PutMapping("/onShelf")
     @RequiresRoles(RoleConstant.ADMIN)
-    public Result onShelfProduct(Long productId) {
+    public Result<Void> onShelfProduct(Long productId) {
         return productService.onShelfProduct(productId);
     }
 

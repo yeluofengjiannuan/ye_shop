@@ -4,8 +4,8 @@ import com.itxindeshang.common.result.Result;
 import com.itxindeshang.pojo.dto.CartProductDTO;
 import com.itxindeshang.pojo.dto.UpdateCartQuantityDTO;
 import com.itxindeshang.pojo.entity.Cart;
+import com.itxindeshang.pojo.entity.CartItem;
 import com.itxindeshang.service.CartService;
-import io.grpc.internal.ClientStream;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import org.springdoc.core.annotations.ParameterObject;
@@ -37,7 +37,7 @@ public class CartController {
      * 获取购物车列表
      */
     @GetMapping("/list")
-    public Result getCartList() {
+    public Result<List<CartItem>> getCartList() {
         return cartService.getCartList();
     }
 
@@ -45,7 +45,7 @@ public class CartController {
      * 清空购物车
      */
     @DeleteMapping("/clear")
-    public Result clearCart() {
+    public Result<Void> clearCart() {
         return cartService.clearCart();
     }
 
@@ -53,7 +53,7 @@ public class CartController {
      * 修改购物车商品数量
      */
     @PutMapping("/updateQuantity")
-    public Result updateQuantity(@ParameterObject @Validated UpdateCartQuantityDTO updateCartQuantityDTO) {
+    public Result<Void> updateQuantity(@ParameterObject @Validated UpdateCartQuantityDTO updateCartQuantityDTO) {
         return cartService.updateCartQuantity(updateCartQuantityDTO);
     }
 

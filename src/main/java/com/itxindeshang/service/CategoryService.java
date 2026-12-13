@@ -10,15 +10,15 @@ import java.util.List;
 import java.util.Map;
 
 public interface CategoryService extends IService<Category> {
-    Result showCategorytree();
+    Result<List<Category>> showCategorytree();
 
-    Result addCategory(CategoryDTO categoryDTO);
+    Result<Category> addCategory(CategoryDTO categoryDTO);
 
     void refreshCategoryCache();
 
-    Result deleteById(Long categoryId);
+    Result<Void> deleteById(Long categoryId);
 
-    Result updateCategory(Long categoryId, CategoryDTO categoryDTO);
+    Result<Category> updateCategory(Long categoryId, CategoryDTO categoryDTO);
 
     int countByIds(List<Long> categoryIds);
 

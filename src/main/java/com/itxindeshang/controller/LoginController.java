@@ -1,5 +1,6 @@
 package com.itxindeshang.controller;
 
+import com.itxindeshang.common.result.LoginInfo;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.context.BaseContext;
 import com.itxindeshang.pojo.UserInfo;
@@ -12,6 +13,8 @@ import jakarta.annotation.Resource;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/user")
@@ -27,7 +30,7 @@ public class LoginController {
      * @return
      */
     @PostMapping("/login/account")
-    public Result loginByAccount(@RequestBody @NotNull UserDTO userDTO) {
+    public Result<LoginInfo> loginByAccount(@RequestBody @NotNull UserDTO userDTO) {
         return loginService.loginByAccount(userDTO);
     }
 
@@ -38,7 +41,7 @@ public class LoginController {
      * @return
      */
     @PostMapping("/refresh/token")
-    public Result refreshToken(@RequestParam @NotBlank String refreshToken) {
+    public Result<Map<String, Object>> refreshToken(@RequestParam @NotBlank String refreshToken) {
         return loginService.refreshToken(refreshToken);
     }
 
@@ -57,7 +60,7 @@ public class LoginController {
      * 测试成功
      */
     @PostMapping("/create/account")
-    public Result register(@RequestParam @NotBlank String username,
+    public Result<Void> register(@RequestParam @NotBlank String username,
                            @RequestParam @NotBlank String password,
                            @RequestParam @NotBlank String phone) {
         return loginService.register(username, password, phone);

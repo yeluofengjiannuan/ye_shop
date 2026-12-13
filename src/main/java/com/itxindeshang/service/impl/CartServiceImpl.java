@@ -165,7 +165,7 @@ public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements Ca
      * @return
      */
     @Override
-    public Result getCartList() {
+    public Result<List<CartItem>> getCartList() {
         //cartItem是展示的，联表查两个库，但还要查product判断是否上架
         String userId = BaseContext.getUserId();
         String cartKey = RedisKeyGenerator.cartKey(userId);
@@ -214,7 +214,7 @@ public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements Ca
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Result clearCart() {
+    public Result<Void> clearCart() {
         //TODO:后期看看有没有并发风险
         String userId = BaseContext.getUserId();
         String cartKey = RedisKeyGenerator.cartKey(userId);
@@ -232,7 +232,7 @@ public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements Ca
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Result updateCartQuantity(UpdateCartQuantityDTO updateCartQuantityDTO) {
+    public Result<Void> updateCartQuantity(UpdateCartQuantityDTO updateCartQuantityDTO) {
         String userId = BaseContext.getUserId();
         Long cartId = updateCartQuantityDTO.getCartId();
         Integer newQuantity = updateCartQuantityDTO.getQuantity();

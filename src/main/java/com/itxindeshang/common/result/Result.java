@@ -41,7 +41,7 @@ public class Result<T> implements Serializable {
     }
 
     public static <T> Result<T> error(String message) {
-        Result result = new Result();
+        Result<T> result = new Result<>();
         result.message = message;
         result.code = ResultCode.ERROR.getCode();
         result.success = false;
@@ -49,7 +49,7 @@ public class Result<T> implements Serializable {
     }
 
     public static <T> Result<T> error(ResultCode resultCode) {
-        Result result = new Result();
+        Result<T> result = new Result<>();
         result.success = false;
         result.code = resultCode.getCode();
         result.message = resultCode.getMessage();
@@ -57,7 +57,7 @@ public class Result<T> implements Serializable {
     }
 
     public static <T> Result<T> error(Integer code, String message) {
-        Result result = new Result();
+        Result<T> result = new Result<>();
         result.success = false;
         result.code = code;
         result.message = message;

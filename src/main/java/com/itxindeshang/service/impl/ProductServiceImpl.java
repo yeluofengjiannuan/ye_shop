@@ -234,7 +234,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
      * @return
      */
     @Override
-    public Result getProductDetail(Long productId,boolean isLogin) {
+    public Result<Product> getProductDetail(Long productId,boolean isLogin) {
         if (!bloomFilterUtils.contains(productId)) {
 //            return Result.error(MessageConstant.PRODUCT_NOT_FOUND);
             throw new BusinessException(ResultCode.PRODUCT_NOT_FOUND.getCode(), ResultCode.PRODUCT_NOT_FOUND.getMessage());
@@ -468,7 +468,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Result offShelfProduct(Long productId) {
+    public Result<Void> offShelfProduct(Long productId) {
         // 更新数据库状态为下架（假设 0 为下架状态）
         boolean isSuccess =lambdaUpdate()
                 .eq(Product::getId, productId)
@@ -493,7 +493,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Result onShelfProduct(Long productId) {
+    public Result<Void> onShelfProduct(Long productId) {
         boolean isSuccess = lambdaUpdate()
                 .eq(Product::getId, productId)
                 .eq(Product::getStatus,CommonStatus.INACTIVE.getNumber())
@@ -512,7 +512,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Result updateProduct(ProductUpdateDTO productUpdateDTO) {
+    public Result<?> updateProduct(ProductUpdateDTO productUpdateDTO) {
         Product existProduct = this.getById(productUpdateDTO.getId());
         if (existProduct == null) {
 //            throw new ProductException(MessageConstant.PRODUCT_NOT_FOUND);

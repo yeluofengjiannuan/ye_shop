@@ -127,7 +127,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
      * @return
      */
     @Override
-    public Result deleteById(Long categoryId) {
+    public Result<Void> deleteById(Long categoryId) {
 //        Long id = Long.parseLong(categoryId);
         Category category = getCategoryChildren(categoryId);
         if (!CollectionUtils.isEmpty(category.getChildren())) {
@@ -146,7 +146,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
      * @param categoryId 分类id
      */
     @Override
-    public Result updateCategory(Long categoryId, CategoryDTO categoryDTO) {
+    public Result<Category> updateCategory(Long categoryId, CategoryDTO categoryDTO) {
         Category category = copyMapper.categoryDTOToCategory(categoryDTO);
         Category categoryCache = getCategoryChildren(categoryId);
         if (categoryCache == null) {
@@ -212,7 +212,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
      * 展示分类树
      */
     @Override
-    public Result showCategorytree() {
+    public Result<List<Category>> showCategorytree() {
         List<Category> tree =categorytree();
         return Result.success(tree);
     }
@@ -221,7 +221,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
      * 新增分类
      */
     @Override
-    public Result addCategory(CategoryDTO categoryDTO) {
+    public Result<Category> addCategory(CategoryDTO categoryDTO) {
         Category category = copyMapper.categoryDTOToCategory(categoryDTO);
         boolean isSuccess = save(category);
         if (!isSuccess) {

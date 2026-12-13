@@ -45,7 +45,7 @@ public class LoginServiceImpl extends ServiceImpl<UserMapper, SysUser> implement
     private CopyMapper copyMapper;
 
     @Override
-    public Result loginByAccount(UserDTO userDTO) {
+    public Result<LoginInfo> loginByAccount(UserDTO userDTO) {
         String password = userDTO.getPassword();
         SysUser user = getSysUserByNameWithRolesAndPermissions(userDTO.getUsername());
         if (Objects.isNull(user)) {
@@ -63,7 +63,7 @@ public class LoginServiceImpl extends ServiceImpl<UserMapper, SysUser> implement
     }
 
     @Override
-    public Result refreshToken(String refreshToken) {
+    public Result<Map<String, Object>> refreshToken(String refreshToken) {
         Map<String, Object> refreshTokenMap = RedisConnector.opsForHash().entries(RedisKeyGenerator.loginRefreshToken(refreshToken));
         if (refreshTokenMap.isEmpty()) {
             throw ResultCode.REFRESH_TOKEN_EXPIRED.exception();
@@ -90,7 +90,7 @@ public class LoginServiceImpl extends ServiceImpl<UserMapper, SysUser> implement
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Result register(String username, String password, String phone) {
+    public Result<Void> register(String username, String password, String phone) {
         SysUser user = lambdaQuery().eq(SysUser::getUsername, username).one();
         if (Objects.nonNull(user)) {
             throw ResultCode.USER_ALREADY_EXISTS.exception();
