@@ -23,6 +23,7 @@ import org.apache.shiro.realm.AuthorizingRealm;
 import org.apache.shiro.subject.PrincipalCollection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 
 import java.util.*;
 import java.util.function.Function;
@@ -32,6 +33,9 @@ import java.util.stream.Collectors;
 public class CustomRealm extends AuthorizingRealm {
     private static final Logger log = LoggerFactory.getLogger(CustomRealm.class);
 
+    // @Lazy 必须加：CustomRealm 在 BeanPostProcessor 注册阶段就被创建，直接注入会让
+    // LoginServiceImpl 也提前生成，从而拿不到事务/注解代理（register 的两次 insert 会各自自动提交）
+    @Lazy
     @Resource
     private LoginServiceImpl loginServiceImpl;
 

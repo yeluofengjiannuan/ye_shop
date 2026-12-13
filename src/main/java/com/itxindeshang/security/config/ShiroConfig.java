@@ -184,9 +184,12 @@ public class ShiroConfig {
         return advisor;
     }
     // 8. AOP自动代理（确保注解生效）
+    // 必须是 static：BeanPostProcessor 用非 static @Bean 声明时，Spring 会为了拿到它而提前实例化
+    // 整个配置类依赖链（CustomRealm -> LoginServiceImpl ...），这些 bean 就赶在自动代理之前生成，
+    // 结果 LoginServiceImpl 拿不到事务/注解代理，register 的两次 insert 变成各自自动提交。
     @Bean
     @DependsOn("lifecycleBeanPostProcessor")
-    public DefaultAdvisorAutoProxyCreator defaultAdvisorAutoProxyCreator() {
+    public static DefaultAdvisorAutoProxyCreator defaultAdvisorAutoProxyCreator() {
         DefaultAdvisorAutoProxyCreator creator = new DefaultAdvisorAutoProxyCreator();
         creator.setProxyTargetClass(true); // 强制 cglib代理
         return creator;
