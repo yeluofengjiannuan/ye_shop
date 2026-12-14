@@ -831,7 +831,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         String userId = BaseContext.getUserId();
         //查缓存
         String couponUserListKey = RedisKeyGenerator.couponUserList(Long.valueOf(userId));
-//        List<CouponUserVO> couponUserList = (List<CouponUserVO>)RedisConnector.opsForValue().get(couponUserListKey);
         String jsonStr = StringRedisConnector.opsForValue().get(couponUserListKey);
         List<CouponUserVO> couponUserList = new ArrayList<>();
         if (StringUtils.isNotBlank(jsonStr)) {
@@ -862,7 +861,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 Coupon coupon = couponMap.get(couponUser.getCouponId());
                 return copyMapper.toCouponUserVO(coupon, couponUser);
             }).toList();
-//            RedisConnector.opsForValue().set(couponUserListKey,couponUserList);
             // 写入缓存
             try {
                 String json = objectMapper.writeValueAsString(couponUserList);

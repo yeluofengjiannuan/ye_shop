@@ -113,7 +113,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         List<ProductImage> images =productDTO.getImageUrls();
         List<ProductSpec> specList = productDTO.getSpecList();
         if (CollectionUtils.isEmpty(images) || CollectionUtils.isEmpty(specList)) {
-//            throw new ProductException(MessageConstant.PRODUCT_IMAGE_OR_SPEC_EMPTY);
             throw new BusinessException(ResultCode.PRODUCT_IMAGE_OR_SPEC_EMPTY.getCode(), ResultCode.PRODUCT_IMAGE_OR_SPEC_EMPTY.getMessage());
         }
         if (category == null) {
@@ -146,12 +145,10 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         });
         isSuccess = productSpecService.saveBatch(specList);
         if (!isSuccess) {
-//            throw new ProductException(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
             throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage());
         }
         isSuccess = productImageService.saveBatch(images);
         if (!isSuccess) {
-//            throw new ProductException(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
             throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage());
         }
         lambdaUpdate()
@@ -236,15 +233,10 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     @Override
     public Result<Product> getProductDetail(Long productId,boolean isLogin) {
         if (!bloomFilterUtils.contains(productId)) {
-//            return Result.error(MessageConstant.PRODUCT_NOT_FOUND);
             throw new BusinessException(ResultCode.PRODUCT_NOT_FOUND.getCode(), ResultCode.PRODUCT_NOT_FOUND.getMessage());
         }
         //TODO:这里要增加浏览量的，redis储存加异步增加
         //方案：uv:product:{id}:{今天日期} {userId},ttl 7天吗，还要考虑异步存硬件如clickHouse，看来得后续rocketmq补充功能了,那现在就先在第一次查出redis的情况下先存sql
-        //这个常量思考下
-        /*if (StringUtils.isBlank(productId)) {
-            return Result.error(MessageConstant.TOM_CAT_ERROR);
-        }*/
         Long userIdLong = null;
         if (isLogin) {
             String userId  = BaseContext.getUserId();
@@ -315,7 +307,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             }
             return Result.success(resultProduct);
         } else {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.PRODUCT_NOT_FOUND.exception();
         }
     }
@@ -476,7 +467,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                 .set(Product::getStatus, CommonStatus.INACTIVE.getNumber())
                 .update();
         if (!isSuccess) {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage(), ResultCode.DB_SAVE_FAILED.getDetail());
         }
         // 下架后静态信息和库存都要重查，两个缓存一起清
@@ -500,7 +490,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
                 .set(Product::getStatus, CommonStatus.ACTIVE.getNumber())
                 .update();
         if (!isSuccess) {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage(), ResultCode.DB_SAVE_FAILED.getDetail());
         }
         syncTaskService.recordProduct(productId);
@@ -515,7 +504,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     public Result<?> updateProduct(ProductUpdateDTO productUpdateDTO) {
         Product existProduct = this.getById(productUpdateDTO.getId());
         if (existProduct == null) {
-//            throw new ProductException(MessageConstant.PRODUCT_NOT_FOUND);
             throw ResultCode.PRODUCT_NOT_FOUND.exception();
         }
         Product updateProduct = copyMapper.productUpdateDTOToProduct(productUpdateDTO);
@@ -535,7 +523,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             });
             isSuccess = productImageService.saveBatch(imageUrls);
             if (!isSuccess) {
-//                throw new ProductException(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
                 throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage(), ResultCode.DB_SAVE_FAILED.getDetail());
             }
         }
@@ -548,7 +535,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             });
             isSuccess = productSpecService.saveBatch(specList);
             if (!isSuccess) {
-//                throw new ProductException(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
                 throw new BusinessException(ResultCode.DB_SAVE_FAILED.getCode(), ResultCode.DB_SAVE_FAILED.getMessage(), ResultCode.DB_SAVE_FAILED.getDetail());
             }
             lambdaUpdate()
@@ -583,7 +569,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     @Override
     public Result<List<SimpleProductVO>> getHotProduct(Integer limit) {
         if (limit > redisCacheCountProperties.getHotProductCacheSize()) {
-//            throw new RuntimeException(MessageConstant.EXCEED_MAX_HOT_PRODUCT_LIMIT);
             throw new BusinessException(ResultCode.HOT_PRODUCT_LIMIT_EXCEEDED.getCode(), ResultCode.HOT_PRODUCT_LIMIT_EXCEEDED.getMessage());
         }
         //从redis里取出热门商品及其id
@@ -611,7 +596,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     public Result<?> getProductSpecPrice(Long productId, Long specId) {
         //布隆过滤器防止缓存穿透
         if (!bloomFilterUtils.contains(productId)) {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.PRODUCT_NOT_FOUND.exception();
         }
         // 静态信息（含规格价格）+ 动态库存（短 TTL，下单后最多 60s 旧值）
@@ -622,7 +606,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         applyDynamic(product);
         List<ProductSpec> productSpecList = product.getSpecList();
         if (CollectionUtils.isEmpty(productSpecList)) {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.PRODUCT_NOT_FOUND.exception();
         }
         //初始化返回结果
@@ -636,7 +619,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         //判断是否存在这个规格
         if (Objects.isNull(resultProductSpec)) {
             //商品与规格有改动
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.PRODUCT_NOT_FOUND.exception();
         }
         //处理为VO
@@ -820,7 +802,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             isEnd = true;
         }
         SimpleProductVO simpleProductVO = queryList.get(queryList.size() - 1);
-//        Product endProduct = getById(productVO.getId());
         String sortValueByProduct = ProductSortTypeEnum.getSortValueByProduct(productSortTypeEnum, simpleProductVO);
         CursorCommonEntity cursorCommonEntityResult = CursorCommonEntity.builder()
                 .sortType(sortType)

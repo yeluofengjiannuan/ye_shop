@@ -24,18 +24,10 @@ import java.util.TimeZone;
  * 企业级最佳实践：
  * 1. 使用 GenericJackson2JsonRedisSerializer 作为 Value 序列化器。
  * 2. 启用 activateDefaultTyping 并配合 BasicPolymorphicTypeValidator (白名单) 防止反序列化漏洞。
- * 3. 使用 Mixin 优化集合类型序列化，避免 Wrapper Array 结构，减少 JSON 体积并提高可读性。
- * 4. 统一 ObjectMapper 配置（日期格式、时区、容错性）。
+ * 3. 统一 ObjectMapper 配置（日期格式、时区、容错性）。
  */
 @Configuration
 public class RedisConfig {
-
-    /**
-     * 定义一个 Mixin，强制禁用类型信息。
-     * 用于 Collection 和 Map，避免序列化为 ["java.util.ArrayList", [...]] 这种 Wrapper Array。
-     */
-    @JsonTypeInfo(use = JsonTypeInfo.Id.NONE)
-    abstract class NoTypeInfoMixin {}
 
     @Bean
     public RedisTemplate<String, Object> redisTemplate(RedisConnectionFactory factory) {
@@ -87,8 +79,6 @@ public class RedisConfig {
         // 为了遵循最标准的 Jackson 行为，不再强制禁用集合的类型信息。
         // 虽然这意味着 List 可能会被序列化为 ["java.util.ArrayList", [...]]，
         // 但这是开启 DefaultTyping 后的标准行为，保证了反序列化时的绝对类型安全。
-        // objectMapper.addMixIn(Collection.class, NoTypeInfoMixin.class);
-        // objectMapper.addMixIn(Map.class, NoTypeInfoMixin.class);
 
         // 2. 创建序列化器
         // Key 使用 String 序列化

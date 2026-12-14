@@ -208,8 +208,4 @@ public class Order implements Serializable {
      * 快照优惠金额(确保历史优惠不被更改)
      */
     private BigDecimal couponDiscountAmount = BigDecimal.ZERO;
-
-//    public BigDecimal getTotalGoodsAmount() {
-//        return this.totalAmount.subtract(this.freight);
-//    }
 }

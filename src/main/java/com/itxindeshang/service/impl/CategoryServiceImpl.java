@@ -128,7 +128,6 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
      */
     @Override
     public Result<Void> deleteById(Long categoryId) {
-//        Long id = Long.parseLong(categoryId);
         Category category = getCategoryChildren(categoryId);
         if (!CollectionUtils.isEmpty(category.getChildren())) {
             throw ResultCode.CATEGORY_HAS_CHILD.exception();

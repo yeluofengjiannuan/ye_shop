@@ -14,8 +14,4 @@ public class StockInsufficientItem {
     private String productName;
 
     private Integer requiredQuantity;
-
-//    private Integer availableQuantity;
-
-//    private Integer shortage;
 }

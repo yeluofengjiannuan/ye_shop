@@ -83,8 +83,6 @@ public interface CopyMapper {
 
     ProductDocument productToProductDocument(Product product);
 
-//    ProductVO ProductDocumentToProductVO(ProductDocument productDocument);
-
     SimpleProductVO ProductDocumentToSimpleProductVO(ProductDocument productDocument);
 
     ProductSpecVO productSpecToProductSpecVO(ProductSpec resultProductSpec);

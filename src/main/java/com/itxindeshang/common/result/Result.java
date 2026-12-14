@@ -40,14 +40,6 @@ public class Result<T> implements Serializable {
         return result;
     }
 
-    public static <T> Result<T> error(String message) {
-        Result<T> result = new Result<>();
-        result.message = message;
-        result.code = ResultCode.ERROR.getCode();
-        result.success = false;
-        return result;
-    }
-
     public static <T> Result<T> error(ResultCode resultCode) {
         Result<T> result = new Result<>();
         result.success = false;
@@ -56,26 +48,13 @@ public class Result<T> implements Serializable {
         return result;
     }
 
+    /** 只设置业务码，不动 HTTP 状态；需要改状态码请用三参版本 */
     public static <T> Result<T> error(Integer code, String message) {
         Result<T> result = new Result<>();
         result.success = false;
         result.code = code;
         result.message = message;
         return result;
-    }
-
-    public static <T> Result<T> error(int httpStatusCode, String message) {
-        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-        HttpServletResponse response = null;
-        if (Objects.nonNull(attributes)) {
-            response = attributes.getResponse();
-        }
-
-        if (Objects.nonNull(response)) {
-            response.setStatus(httpStatusCode);
-        }
-
-        return error((Integer) httpStatusCode, message);
     }
 
     public static <T> Result<T> error(int httpStatusCode, Integer code, String message) {

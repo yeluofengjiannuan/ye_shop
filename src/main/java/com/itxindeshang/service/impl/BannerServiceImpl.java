@@ -52,7 +52,6 @@ public class BannerServiceImpl extends ServiceImpl<BannerMapper, Banner> impleme
             RedisConnector.opsForList().rightPushAll(bannerKey, banners.toArray());
             return Result.success(banners);
         }
-//        Collections.reverse(bannerList);
         List<Banner> resultList = bannerList.stream().map(object -> (Banner) object).toList();
         return Result.success(resultList);
     }

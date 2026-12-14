@@ -39,7 +39,6 @@ public class AddressServiceImpl extends ServiceImpl<AddressMapper, Address> impl
         addressService.makeOnlyHaveOneDefault(addressDTO, userId);
         boolean isSuccess = save(address);
         if (!isSuccess) {
-//            return Result.error(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
             throw ResultCode.DB_SAVE_FAILED.exception();
         }
         return Result.success(address);
@@ -88,7 +87,6 @@ public class AddressServiceImpl extends ServiceImpl<AddressMapper, Address> impl
                 .one();
 
         if (address == null) {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.ADDRESS_NOT_FOUND.exception();
 
         }
@@ -113,7 +111,6 @@ public class AddressServiceImpl extends ServiceImpl<AddressMapper, Address> impl
         //物理删除当前地址
         boolean isSuccess = removeById(addressId);
         if (!isSuccess) {
-//            throw new RuntimeException(MessageConstant.SQL_MESSAGE_DELETE_ERROR);
             throw ResultCode.DB_DELETE_FAILED.exception();
         }
 
@@ -151,7 +148,6 @@ public class AddressServiceImpl extends ServiceImpl<AddressMapper, Address> impl
                 .one();
 
         if (existingAddress == null) {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.ADDRESS_NOT_FOUND.exception();
         }
 
@@ -176,7 +172,6 @@ public class AddressServiceImpl extends ServiceImpl<AddressMapper, Address> impl
 
         boolean isSuccess = updateById(address);
         if (!isSuccess) {
-//            throw new RuntimeException(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
             throw ResultCode.DB_SAVE_FAILED.exception();
         }
 

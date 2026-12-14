@@ -97,20 +97,15 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     public Result<OrderWithItemVO> insertOrder(OrderDTO orderDTO) {
         // 1. 基础校验
         if (Objects.isNull(orderDTO.getOrderItems()) || orderDTO.getOrderItems().isEmpty()) {
-//            return Result.error(MessageConstant.DATA_ERROR);
             throw ResultCode.ORDER_ITEMS_EMPTY.exception();
         }
 
         try {
             // 2. 准备数据 (查地址、查券、查商品)
             OrderContext context = prepareOrderData(orderDTO);
-//            if (!context.isSuccess()) return Result.error(context.getMsg());
 
             // 3. 校验并锁定资源 (扣库存、锁优惠券)
             validateAndLockResources(context);
-//            if (errorMsg != null) {
-//                return Result.error(errorMsg);
-//            }
             // 4. 计算金额 (总价、分摊优惠)
             calculateOrderAmount(context);
 
@@ -147,11 +142,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 .eq(Order::getUserId, Long.valueOf(BaseContext.getUserId()))
                 .one();
         if (order == null) {
-//            return Result.error(MessageConstant.ORDER_NOT_EXIST);
             throw ResultCode.ORDER_NOT_EXIST.exception();
         }
         if (order.getStatus() != OrderStatusEnum.PENDING_PAYMENT) {
-//            return Result.error(MessageConstant.ORDER_NOT_CANCEL);
             throw ResultCode.ORDER_STATUS_INVALID.exception();
             //TODO:这里只要处于支付状态后就先不得取消，更多逻辑后续优化，因为现在支付模块没处理好，后续回调和退款再优化
         }
@@ -174,7 +167,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         //1.判断是否存在
         Order order = lambdaQuery().eq(Order::getOrderNo, orderNo).one();
         if (order == null) {
-//            throw new OrderException(MessageConstant.ORDER_NOT_EXIST);
             throw ResultCode.ORDER_NOT_EXIST.exception();
         }
         //订单状态一点要改为支付成功就是待确认
@@ -240,7 +232,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 .eq(Order::getUserId, Long.valueOf(BaseContext.getUserId()))
                 .one();
         if (order == null) {
-//            return Result.error(MessageConstant.ORDER_NOT_EXIST);
             throw ResultCode.ORDER_NOT_EXIST.exception();
         }
         List<OrderItem> items = orderItemService.lambdaQuery().eq(OrderItem::getOrderNo, orderNo).list();
@@ -279,14 +270,10 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             // 归属校验：不存在与不属于当前用户统一返回同一错误码，避免枚举他人券 ID
             if (couponUser == null
                     || !Objects.equals(couponUser.getUserId(), Long.valueOf(BaseContext.getUserId()))) {
-//                context.setFail("优惠券不存在");
-//                return context;
                 throw ResultCode.ORDER_COUPON_NOT_FOUND.exception();
             }
             //FIXME:这里和后续可以看情况，看看这个refund的数量究竟要怎么处理，refund就在这里先作为冗余字段，后续可以使用，现在退款先返回数量给unused吧
             if (couponUser.getUnusedCount().equals(0)) {
-//                context.setFail("优惠券不可用");
-//                return context;
                 throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
             }
             // 用户券有效期：expireTime 为空视为不过期（历史数据），否则必须严格晚于当前时间
@@ -298,8 +285,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             context.setCouponUser(couponUser);
             Coupon coupon = RedisConnector.getHashObject(RedisKeyGenerator.couponDetail(couponUser.getCouponId()), Coupon.class);
             if (coupon == null) {
-//                context.setFail("优惠券信息异常");
-//                return context;
                 throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
             }
             // 活动窗口：固定时间券可能配置 validStart / validEnd
@@ -329,8 +314,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                         .filter(relatedProductIds::contains)
                         .collect(Collectors.toSet());
                 if (applicableIds.isEmpty()) {
-//                    context.setFail("订单商品不符合优惠券使用范围");
-//                    return context;
                     throw ResultCode.ORDER_COUPON_SCOPE_MISMATCH.exception();
                 }
                 context.setApplicableProductIds(applicableIds);
@@ -367,19 +350,16 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             }
             if (!dbSpec.getProductId().equals(item.getProductId())) {
                 //FIXME:同理
-//                throw new BusinessException(ResultCode.ORDER_PRODUCT_SPEC_NOT_MATCH.getCode(), ResultCode.ORDER_PRODUCT_SPEC_NOT_MATCH.getMessage()+dbSpec.getProductName());
                 throw ResultCode.ORDER_PRODUCT_SPEC_NOT_MATCH.exception(
                         "商品【" + dbSpec.getProductName() + "】规格不匹配",
                         "productId=" + item.getProductId() + ", specId=" + item.getSpecId() + " 不属于该商品"
                 );
             } else if (dbSpec.getProductStatus() != 1) {
-//                throw new BusinessException(ResultCode.PRODUCT_OFF_SHELF.getCode(), ResultCode.PRODUCT_OFF_SHELF.getMessage()+dbSpec.getProductName());
                 throw ResultCode.PRODUCT_OFF_SHELF.exception(
                         "商品【" + dbSpec.getProductName() + "】已下架",
                         "productId=" + item.getProductId() + " status != 1"
                 );
             } else if (dbSpec.getPrice().compareTo(item.getPrice()) != 0) {
-//                throw new BusinessException(ResultCode.ORDER_PRODUCT_PRICE_CHANGED.getCode(), ResultCode.ORDER_PRODUCT_PRICE_CHANGED.getMessage()+dbSpec.getProductName());
                 throw ResultCode.ORDER_PRODUCT_PRICE_CHANGED.exception(
                         "商品【" + dbSpec.getProductName() + "】价格已变动",
                         "productId=" + item.getProductId() + " 前端价=" + item.getPrice() + " 后端价=" + dbSpec.getPrice()
@@ -392,7 +372,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 
 
         // 2.2 扣减库存 (原子操作)
-        StockCheckResult stockResult = decareStock(orderDTO.getOrderItems());
+        StockCheckResult stockResult = deductStock(orderDTO.getOrderItems());
         if (!stockResult.isSuccess()) {
             List<String> messages = stockResult.getInsufficientItems().stream()
                     .map(i ->i.getProductName()+ "商品库存不足")
@@ -539,7 +519,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 
         // 设置外键
         List<OrderItem> orderItems = order.getOrderItems();
-//        orderItems.forEach(item -> item.setOrderId(order.getId()));
         orderItems  = orderItems.stream()
                 .map(item -> item.setOrderId(order.getId()))
                 .map(item -> item.setOrderNo(order.getOrderNo()))
@@ -552,8 +531,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         result.setAddress(addressVO);
         return result;
     }
-
-    // ... 原有的 decareStock, calculateDiscount, allocateDiscountToItems 保持不变 ...
 
     /**
      * 保存订单主表：order_no 上有唯一索引，万一撞号（workerId 配重、时钟异常等极端情况）
@@ -663,7 +640,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     /**
      * 库存原子减少
      */
-    private StockCheckResult decareStock(List<OrderItemDTO> orderItems) {
+    private StockCheckResult deductStock(List<OrderItemDTO> orderItems) {
         List<StockInsufficientItem> insufficientItems = orderItems.stream()
                 .filter(item -> {
                     int affected = productMapper.deductProductAndSpecStock(

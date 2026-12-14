@@ -95,19 +95,16 @@ public class LoginServiceImpl extends ServiceImpl<UserMapper, SysUser> implement
         if (Objects.nonNull(user)) {
             throw ResultCode.USER_ALREADY_EXISTS.exception();
         }
-//        String nickname = NicknameGenerator.generateDefaultNickname();
-        String nickname = username;
         String hashPassword = BCrypt.hashpw(password, BCrypt.gensalt());
         SysUser userNew = SysUser.builder()
                 .username(username)
                 .password(hashPassword)
                 .phone(phone)
-                .nickname(nickname)
+                .nickname(username)
                 .build();
         //mp 插入
         boolean isSuccess = save(userNew);
         if (!isSuccess) {
-//            return Result.error(MessageConstant.SQL_MESSAGE_SAVE_ERROR);
             throw ResultCode.DB_SAVE_FAILED.exception();
         }
         sysUserMapper.insertSysUserConnectSysRole(userNew.getId(), RoleConstant.USER_ROLE_ID);
