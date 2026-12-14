@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <!-- 单元测试会故意触发降级、MQ 失败等异常分支，这里关掉日志避免预期内的堆栈刷屏 -->
+    <root level="OFF"/>
+</configuration>
