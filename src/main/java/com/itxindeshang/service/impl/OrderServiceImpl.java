@@ -407,7 +407,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
      * 3. 计算金额
      */
     private void calculateOrderAmount(OrderContext context) {
-
         // 运费以服务端计算为准：缺失按 0 处理，负数直接拒绝
         BigDecimal freight = Optional.ofNullable(context.getOrderDTO().getFreight()).orElse(BigDecimal.ZERO);
         if (freight.signum() < 0) {
@@ -416,93 +415,63 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 
         List<OrderItemDTO> itemDTOs = context.getOrderDTO().getOrderItems();
         Map<Long, ProductSpecVO> specMap = context.getSpecMap();
-        // --- 优化开始 ---
-        // 1. 获取优惠券ID，可能为null
         Long couponUserId = context.getOrderDTO().getCouponUserId();
-        // 2. 获取适用商品ID集合，如果没有优惠券，则为空集合
-        Set<Long> applicableProductIds = (couponUserId != null) ? context.getApplicableProductIds() : Collections.emptySet();
-        // --- 优化结束 ---
 
-        // 转换为 OrderItem 实体，计算小计
+        // 转成 OrderItem 实体并算小计；payAmount 先等于小计，有优惠的后面再覆盖
         List<OrderItem> orderItems = itemDTOs.stream().map(dto -> {
             OrderItem item = copyMapper.orderItemDTOToOrderItem(dto);
             ProductSpecVO spec = specMap.get(dto.getSpecId());
-
             item.setProductName(spec.getProductName());
             item.setPrice(spec.getPrice());
-            //先设置金额，后续有优惠的会修改
             item.setPayAmount(item.getSubtotal());
             item.setDiscountAmount(BigDecimal.ZERO);
             return item;
         }).collect(Collectors.toCollection(ArrayList::new)); // 显式转为可变集合
 
-        // 计算总价
         BigDecimal totalGoodsAmount = orderItems.stream()
                 .map(OrderItem::getSubtotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        //FIXME:这里加dto的运费金额
-        // 3. 如果没有使用优惠券，直接设置总金额并返回，跳过所有优惠券计算逻辑
+        // 没用券：直接按「商品总额 + 运费」下单
         if (couponUserId == null) {
-            Order order = copyMapper.orderDTOAndAddressToOrder(context.getOrderDTO(), context.getAddress());
-            order.setOrderItems(orderItems);
-            order.setOrderNo(snowflakeIdGenerator.generateOrderNo());
-            order.setUserId(Long.valueOf(BaseContext.getUserId()));
-            order.setTotalGoodsAmount(totalGoodsAmount);
-            // 运费以服务端计算结果为准
-            order.setFreight(freight);
-            // 优惠券相关金额设为0
-            order.setCouponDiscountAmount(BigDecimal.ZERO);
-            order.setTotalAmount(totalGoodsAmount.add(freight));
-            context.setOrder(order);
+            context.setOrder(buildOrder(context, orderItems, totalGoodsAmount, freight, BigDecimal.ZERO));
             return;
         }
-        // --- 优化结束 ---
-        // 计算优惠金额：只针对适用优惠券的商品
+
+        // 用券：先算适用商品金额，再算优惠并分摊到这些商品上
+        Set<Long> applicableProductIds = context.getApplicableProductIds();
         BigDecimal applicableAmount = orderItems.stream()
                 .filter(item -> applicableProductIds.contains(item.getProductId()))
                 .map(OrderItem::getSubtotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-
         BigDecimal couponDiscount = calculateDiscount(context.getCoupon(), applicableAmount);
+        // allocateDiscountToItems 改的就是 orderItems 里的同一批对象，不需要再回填一次
+        allocateDiscountToItems(
+                orderItems.stream().filter(item -> applicableProductIds.contains(item.getProductId())).toList(),
+                couponDiscount);
 
-        // 分摊优惠（只分摊到适用商品上）
-        List<OrderItem> applicableItems = orderItems.stream()
-                .filter(item -> applicableProductIds.contains(item.getProductId()))
-                .toList();
-        allocateDiscountToItems(applicableItems, couponDiscount);
-
-        // 将更新后的 applicableItems 转为 Map，方便快速查找
-        Map<Long, OrderItem> updatedItemsMap = applicableItems.stream()
-                .collect(Collectors.toMap(OrderItem::getSpecId, Function.identity()));
-
-        // 遍历主列表 orderItems，用更新后的对象替换掉旧的
-        for (int i = 0; i < orderItems.size(); i++) {
-            OrderItem item = orderItems.get(i);
-            // 如果这个商品在更新后的列表里，就进行替换
-            if (updatedItemsMap.containsKey(item.getSpecId())) {
-                orderItems.set(i, updatedItemsMap.get(item.getSpecId()));
-            }
-        }
-
-
-        //FIXME:这里的优惠之类的全在这里不对劲
-
-        // 封装 Order 对象
-        Order order = copyMapper.orderDTOAndAddressToOrder(context.getOrderDTO(), context.getAddress());
-        order.setOrderItems(orderItems);
-        order.setTotalGoodsAmount(totalGoodsAmount);
-        order.setFreight(freight);
-        // 以明细实际分摊到的优惠为准，保证 sum(payAmount)+freight = totalAmount
+        // 以明细实际分摊到的优惠为准，保证 sum(payAmount) + freight = totalAmount
         BigDecimal allocatedDiscount = orderItems.stream()
                 .map(OrderItem::getDiscountAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        order.setCouponDiscountAmount(allocatedDiscount);
-        order.setTotalAmount(totalGoodsAmount.add(freight).subtract(allocatedDiscount));
+        context.setOrder(buildOrder(context, orderItems, totalGoodsAmount, freight, allocatedDiscount));
+    }
+
+    /**
+     * 组装订单主表：订单号、归属用户、商品总额、运费、券优惠与应付总额一次设齐。
+     */
+    private Order buildOrder(OrderContext context, List<OrderItem> orderItems,
+                             BigDecimal totalGoodsAmount, BigDecimal freight,
+                             BigDecimal couponDiscountAmount) {
+        Order order = copyMapper.orderDTOAndAddressToOrder(context.getOrderDTO(), context.getAddress());
+        order.setOrderItems(orderItems);
         order.setOrderNo(snowflakeIdGenerator.generateOrderNo());
         order.setUserId(Long.valueOf(BaseContext.getUserId()));
-
-        context.setOrder(order);
+        order.setTotalGoodsAmount(totalGoodsAmount);
+        order.setFreight(freight);
+        order.setCouponDiscountAmount(couponDiscountAmount);
+        order.setTotalAmount(totalGoodsAmount.add(freight).subtract(couponDiscountAmount));
+        return order;
     }
 
     /**
