@@ -570,7 +570,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         }
 
         List<Coupon> activeCoupons = couponMapper.selectActiveCoupons();
-        activeCoupons.stream().filter(coupon -> coupon.getValidMode() == 2 || coupon.getValidEnd().isAfter(LocalDateTime.now()));
         for (Coupon coupon : activeCoupons) {
             try {
                 recoverCouponCounter(coupon.getId());

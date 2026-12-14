@@ -9,6 +9,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -100,6 +101,14 @@ public class GlobalExceptionHandler {
         log.warn("参数类型不匹配: {}={}", e.getName(), e.getValue());
         return Result.error(HttpResponseStatus.BAD_REQUEST.code(), ResultCode.PARAM_INVALID.getCode(),
                 "参数格式错误: " + e.getName());
+    }
+
+    // 请求体缺失 / JSON 格式错误：HTTP 400，不要掉进 500 兜底
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public Result<?> handleMessageNotReadable(HttpMessageNotReadableException e) {
+        log.warn("请求体解析失败: {}", e.getMessage());
+        return Result.error(HttpResponseStatus.BAD_REQUEST.code(), ResultCode.PARAM_INVALID.getCode(),
+                "请求体缺失或格式错误");
     }
 
     // 兜底：系统异常 HTTP 500
