@@ -253,6 +253,14 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
+     * coupon.lua 的返回码，与 resources/lua/coupon.lua 一一对应
+     */
+    private static final long LUA_KEY_MISSING = -1L;        // 库存 key 不存在：券没预热或配置异常
+    private static final long LUA_STOCK_INSUFFICIENT = 0L;  // 总库存不足以再领 quantity
+    private static final long LUA_ALREADY_RECEIVED = -2L;   // 该用户已领过这张券
+    private static final long LUA_SUCCESS = 1L;             // 校验通过，Redis 已预扣
+
+    /**
      * 领券失败回滚脚本：用户出集合 + 已领数量减回去，两步原子完成
      */
     private static final DefaultRedisScript<Long> COUPON_ROLLBACK_SCRIPT = new DefaultRedisScript<>("""
@@ -263,23 +271,65 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
 
     /**
      * 用户领取优惠券
-     * @param quantity 前端拿到coupon的perUserQty字段
-     * @param couponId 优惠券Id
+     * <p>
+     * 流程：静态校验 → Redis Lua 原子预扣（Redis 不可用则降级 DB）→ 发 MQ 异步落库 → 返回处理中的记录。
+     *
+     * @param quantity 前端拿到 coupon 的 perUserQty 字段
+     * @param couponId 优惠券 ID
      */
     @Override
     public Result<CouponUser> receiveCoupon(Long couponId, Integer quantity) {
         String userId = BaseContext.getUserId();
         UserInfo userInfo = BaseContext.getUserInfo();
-        // 1. 查询券模板
+
+        // 1. 校验券模板与领取条件
+        Coupon coupon = validateReceivable(couponId, quantity, userInfo);
+        Integer perUserQty = coupon.getPerUserQty();
+
+        // 2. Redis 原子预扣：库存校验 + 判重 + 扣减都在同一个 Lua 里完成
+        Long luaResult;
+        try {
+            luaResult = stringRedisTemplate.execute(
+                    COUPON_LUA_SCRIPT,
+                    Arrays.asList(
+                            RedisKeyGenerator.couponStockKey(couponId),
+                            RedisKeyGenerator.couponReceivedKey(couponId),
+                            RedisKeyGenerator.couponReceiveQtyKey(couponId)),
+                    userId,
+                    String.valueOf(perUserQty)
+            );
+        } catch (RedisSystemException e) {
+            log.warn("Redis不可用，降级到DB领取, couponId={},userId={}", couponId, userId, e);
+            return deductByDb(coupon, Long.valueOf(userId));
+        } catch (Exception e) {
+            log.error("Redis领券异常，降级到DB领取, couponId={}, userId={}", couponId, userId, e);
+            return deductByDb(coupon, Long.valueOf(userId));
+        }
+        // 返回 null 说明 Redis 没给出结果，同样走 DB 降级，避免拆箱 NPE
+        if (luaResult == null) {
+            log.error("Redis Lua脚本返回null，降级到DB领取, couponId={}, userId={}", couponId, userId);
+            return deductByDb(coupon, Long.valueOf(userId));
+        }
+        assertReceiveSuccess(luaResult);
+
+        // 3. 预扣成功：MQ 异步落库，返回处理中的领券记录
+        return dispatchReceive(coupon, Long.valueOf(userId));
+    }
+
+    /**
+     * 领取前的静态校验：券存在、用户等级、领取数量、上架状态、活动时间窗、perUserQty 配置。
+     *
+     * @return 通过校验的券模板
+     */
+    private Coupon validateReceivable(Long couponId, Integer quantity, UserInfo userInfo) {
         Coupon coupon = couponMapper.selectById(couponId);
         if (coupon == null) {
             throw ResultCode.COUPON_NOT_FOUND.exception();
         }
-        //判断权限
-        if (coupon.getUserLimitType() != 1) {
-            if (!userInfo.getLevel().equals(coupon.getUserLimitType())) {
-                throw ResultCode.USER_LEVEL_NOT_MATCH.exception();
-            }
+        // userLimitType = 1 表示不限用户等级
+        if (coupon.getUserLimitType() != 1
+                && !userInfo.getLevel().equals(coupon.getUserLimitType())) {
+            throw ResultCode.USER_LEVEL_NOT_MATCH.exception();
         }
         if (!quantity.equals(coupon.getPerUserQty())) {
             throw ResultCode.COUPON_RECEIVE_LIMIT_EXCEEDED.exception();
@@ -296,64 +346,50 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         }
         Integer perUserQty = coupon.getPerUserQty();
         if (perUserQty == null || perUserQty <= 0) {
-            //TODO：这里要考虑下是否下面这个适合
             throw ResultCode.COUPON_CONFIG_ERROR.exception();
         }
-        // 2. 构建 Redis Key
-        String stockKey = RedisKeyGenerator.couponStockKey(couponId);
-        String receivedKey = RedisKeyGenerator.couponReceivedKey(couponId);
-        String receiveQtyKey = RedisKeyGenerator.couponReceiveQtyKey(couponId);
+        return coupon;
+    }
 
-        Long luaResult = null;
-        try {
-            luaResult = stringRedisTemplate.execute(
-                    COUPON_LUA_SCRIPT,
-                    Arrays.asList(stockKey, receivedKey, receiveQtyKey),
-                    userId,
-                    String.valueOf(perUserQty)
-            );
-        } catch (RedisSystemException e) {
-            log.warn("Redis不可用，降级到DB领取, couponId={},userId={}", couponId, userId, e);
-            return deductByDb(coupon, Long.valueOf(userId));
-        } catch (Exception e) {
-            log.error("Redis领券异常，降级到DB领取, couponId={}, userId={}", couponId, userId, e);
-            return deductByDb(coupon, Long.valueOf(userId));
+    /**
+     * 判断 coupon.lua 的返回码，非成功直接抛业务异常。
+     */
+    private void assertReceiveSuccess(Long luaResult) {
+        if (luaResult == LUA_SUCCESS) {
+            return;
         }
-        //增加 null 判断，防止拆箱 NPE
-        if (luaResult == null) {
-            log.error("Redis Lua脚本返回null，降级到DB领取, couponId={}, userId={}", couponId, userId);
-            return deductByDb(coupon, Long.valueOf(userId));
-        }
-        //出现返回值是null是redis挂了，要怎么考虑吗，会抛异常吧？
-        if (luaResult == -1L) {
+        if (luaResult == LUA_KEY_MISSING) {
             throw ResultCode.COUPON_CONFIG_ERROR.exception();
         }
-
-        if (luaResult == 0L) {
+        if (luaResult == LUA_STOCK_INSUFFICIENT) {
             throw ResultCode.COUPON_STOCK_INSUFFICIENT.exception();
         }
-
-        if (luaResult == -2L) {
+        if (luaResult == LUA_ALREADY_RECEIVED) {
             throw ResultCode.COUPON_ALREADY_RECEIVED.exception();
         }
+        // 脚本只有上面四种返回，走到这里说明常量表和 lua 文件对不上
+        log.error("coupon.lua 返回未知结果 {}，按系统繁忙处理", luaResult);
+        throw ResultCode.SYSTEM_BUSY.exception();
+    }
 
-        // 3. Redis扣减成功，异步落库
-        LocalDateTime expireTime;
-        if (coupon.getValidMode() == 1) {
-            expireTime = coupon.getValidEnd();
-        } else {
-            expireTime = LocalDateTime.now().plusDays(coupon.getValidDays());
-        }
+    /**
+     * Redis 预扣成功：发 MQ 异步落库；发送失败必须回滚预扣，否则库存与判重集合会永久多算。
+     */
+    private Result<CouponUser> dispatchReceive(Coupon coupon, Long userId) {
+        Long couponId = coupon.getId();
+        Integer perUserQty = coupon.getPerUserQty();
+        LocalDateTime expireTime = coupon.getValidMode() == 1
+                ? coupon.getValidEnd()
+                : LocalDateTime.now().plusDays(coupon.getValidDays());
         try {
-            mqProducerUtils.sendCouponReceiveMessage(couponId, Long.valueOf(userId), perUserQty);
+            mqProducerUtils.sendCouponReceiveMessage(couponId, userId, perUserQty);
         } catch (Exception e) {
             log.error("发送领券MQ消息失败, couponId={}, userId={}", couponId, userId, e);
-            rollbackRedis(couponId, Long.valueOf(userId), perUserQty);
+            rollbackRedis(couponId, userId, perUserQty);
             throw ResultCode.SYSTEM_BUSY.exception();
         }
-        // 4. 返回处理中的领券记录
         CouponUser couponUser = CouponUser.builder()
-                .userId(Long.valueOf(userId))
+                .userId(userId)
                 .couponId(couponId)
                 .quantity(perUserQty)
                 .unusedCount(perUserQty)
@@ -365,10 +401,8 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 .expireTime(expireTime)
                 .createTime(LocalDateTime.now())
                 .build();
-
-        //清除用户拥有优惠券redis缓存
-        String couponUserListKey = RedisKeyGenerator.couponUserList(Long.valueOf(userId));
-        RedisConnector.delete(couponUserListKey);
+        // 用户持有券列表缓存失效，下次查询时重建
+        RedisConnector.delete(RedisKeyGenerator.couponUserList(userId));
         return Result.success(couponUser);
     }
 
