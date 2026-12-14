@@ -41,6 +41,7 @@ import org.springframework.lang.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.math.BigDecimal;
@@ -75,6 +76,9 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
 
     @Resource
     private MqProducerUtils mqProducerUtils;
+
+    @Resource
+    private TransactionTemplate transactionTemplate;
 
     @Resource
     private CouponUserService couponUserService;
@@ -373,14 +377,24 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
+     * 用户券的过期时间：固定时间券取活动结束时间，领取后 N 天券取「领取时刻 + validDays」。
+     * <p>
+     * 「领取后 N 天」的券 valid_end 本身是 NULL，不能直接拿来当过期时间。
+     */
+    private LocalDateTime resolveExpireTime(Coupon coupon) {
+        if (CouponValidModeEnum.FIXED_TIME.getCode().equals(coupon.getValidMode())) {
+            return coupon.getValidEnd();
+        }
+        return LocalDateTime.now().plusDays(coupon.getValidDays());
+    }
+
+    /**
      * Redis 预扣成功：发 MQ 异步落库；发送失败必须回滚预扣，否则库存与判重集合会永久多算。
      */
     private Result<CouponUser> dispatchReceive(Coupon coupon, Long userId) {
         Long couponId = coupon.getId();
         Integer perUserQty = coupon.getPerUserQty();
-        LocalDateTime expireTime = coupon.getValidMode() == 1
-                ? coupon.getValidEnd()
-                : LocalDateTime.now().plusDays(coupon.getValidDays());
+        LocalDateTime expireTime = resolveExpireTime(coupon);
         try {
             mqProducerUtils.sendCouponReceiveMessage(couponId, userId, perUserQty);
         } catch (Exception e) {
@@ -422,9 +436,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         if (coupon == null) {
             throw ResultCode.COUPON_NOT_FOUND.exception();
         }
-        LocalDateTime expireTime = CouponValidModeEnum.FIXED_TIME.getCode().equals(coupon.getValidMode())
-                ? coupon.getValidEnd()
-                : LocalDateTime.now().plusDays(coupon.getValidDays());
+        LocalDateTime expireTime = resolveExpireTime(coupon);
         CouponUser couponUser = CouponUser.builder()
                 .userId(userId)
                 .couponId(couponId)
@@ -462,56 +474,59 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
-     * Redis不可用时，降级到数据库领取
+     * Redis不可用时，降级到数据库领取。
+     * <p>
+     * Redisson 锁包在事务外面（先锁住同一张券，再开事务），事务里做
+     * 「查重 + 扣名额 + 落用户券」；这三步必须同进同退，否则会出现「名额扣了、券没发」。
      */
     private Result<CouponUser> deductByDb(Coupon coupon, Long userId) {
-
         Long couponId = coupon.getId();
         Integer perUserQty = coupon.getPerUserQty();
-
-        String lockKey = RedisKeyGenerator.couponLock(couponId);
-        RLock lock = redissonClient.getLock(lockKey);
+        RLock lock = redissonClient.getLock(RedisKeyGenerator.couponLock(couponId));
         try {
             boolean locked = lock.tryLock(3, 10, TimeUnit.SECONDS);
             if (!locked) {
                 throw ResultCode.SYSTEM_BUSY.exception();
             }
 
-            Long count = couponUserMapper.selectCount(
-                    new LambdaQueryWrapper<CouponUser>()
-                            .eq(CouponUser::getUserId, userId)
-                            .eq(CouponUser::getCouponId, couponId)
-            );
+            CouponUser couponUser = transactionTemplate.execute(status -> {
+                Long count = couponUserMapper.selectCount(
+                        new LambdaQueryWrapper<CouponUser>()
+                                .eq(CouponUser::getUserId, userId)
+                                .eq(CouponUser::getCouponId, couponId)
+                );
+                if (count != null && count > 0) {
+                    throw ResultCode.COUPON_ALREADY_RECEIVED.exception();
+                }
+                // 名额推进与用户券落库在同一个事务里，任何一步失败一起回滚
+                int rows = couponMapper.deductStock(couponId, perUserQty);
+                if (rows == 0) {
+                    throw ResultCode.COUPON_STOCK_INSUFFICIENT.exception();
+                }
+                CouponUser cu = CouponUser.builder()
+                        .userId(userId)
+                        .couponId(couponId)
+                        .quantity(perUserQty)
+                        .unusedCount(perUserQty)
+                        .lockedCount(0)
+                        .usedCount(0)
+                        .expiredCount(0)
+                        .invalidatedCount(0)
+                        .refundedCount(0)
+                        .expireTime(resolveExpireTime(coupon))
+                        .createTime(LocalDateTime.now())
+                        .build();
+                couponUserMapper.insert(cu);
+                return cu;
+            });
 
-            if (count != null && count > 0) {
-                throw ResultCode.COUPON_ALREADY_RECEIVED.exception();
+            // 缓存清理失败不应该影响已经成功的领券
+            try {
+                RedisConnector.delete(RedisKeyGenerator.couponUserList(userId));
+            } catch (Exception e) {
+                log.warn("清理用户券列表缓存失败, userId={}", userId, e);
             }
-            //更新coupon表的stock
-            int rows = couponMapper.deductStock(couponId, perUserQty);
-            if (rows == 0) {
-                throw ResultCode.COUPON_STOCK_INSUFFICIENT.exception();
-            }
-
-            CouponUser couponUser = CouponUser.builder()
-                    .userId(userId)
-                    .couponId(couponId)
-                    .quantity(perUserQty)
-                    .unusedCount(perUserQty)
-                    .lockedCount(0)
-                    .usedCount(0)
-                    .expiredCount(0)
-                    .invalidatedCount(0)
-                    .refundedCount(0)
-                    .expireTime(coupon.getValidEnd())
-                    .createTime(LocalDateTime.now())
-                    .build();
-
-            couponUserMapper.insert(couponUser);
-            //清除用户拥有优惠券redis缓存
-            String couponUserListKey = RedisKeyGenerator.couponUserList(Long.valueOf(userId));
-            RedisConnector.delete(couponUserListKey);
             return Result.success(couponUser);
-
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.error("DB降级领取被中断, couponId={}, userId={}", couponId, userId, e);
