@@ -16,12 +16,10 @@ import org.apache.shiro.spring.web.ShiroFilterFactoryBean;
 import org.apache.shiro.web.mgt.DefaultWebSecurityManager;
 import org.apache.shiro.web.session.mgt.DefaultWebSessionManager;
 import org.checkerframework.checker.nullness.qual.NonNull;
-import org.springframework.aop.framework.autoproxy.DefaultAdvisorAutoProxyCreator;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
@@ -183,17 +181,12 @@ public class ShiroConfig {
         advisor.setSecurityManager(securityManager);
         return advisor;
     }
-    // 8. AOP自动代理（确保注解生效）
-    // 必须是 static：BeanPostProcessor 用非 static @Bean 声明时，Spring 会为了拿到它而提前实例化
-    // 整个配置类依赖链（CustomRealm -> LoginServiceImpl ...），这些 bean 就赶在自动代理之前生成，
-    // 结果 LoginServiceImpl 拿不到事务/注解代理，register 的两次 insert 变成各自自动提交。
-    @Bean
-    @DependsOn("lifecycleBeanPostProcessor")
-    public static DefaultAdvisorAutoProxyCreator defaultAdvisorAutoProxyCreator() {
-        DefaultAdvisorAutoProxyCreator creator = new DefaultAdvisorAutoProxyCreator();
-        creator.setProxyTargetClass(true); // 强制 cglib代理
-        return creator;
-    }
+    // 8. AOP 自动代理由 Spring 负责（@EnableAspectJAutoProxy），Shiro 只提供 Advisor
+    // 不要再声明 DefaultAdvisorAutoProxyCreator：它和 Spring 的 AnnotationAwareAspectJAutoProxyCreator
+    // 会给同一个 bean 各套一层代理，@Transactional / @RequiresRoles 都会被拦两次，
+    // 日志里表现为同一方法两条 "Getting transaction"。
+    // Shiro 的 AuthorizationAttributeSourceAdvisor 是一个普通的 Advisor bean，
+    // Spring 的自动代理创建器会把它一起捡起来，鉴权不受影响。
 
     // 9. Shiro生命周期处理器
 
