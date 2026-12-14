@@ -102,12 +102,6 @@ public class Coupon implements Serializable {
     private Integer perUserQty;
 
     /**
-     * 已核销数
-     */
-    @TableField("used_qty")
-    private Integer usedQty;
-
-    /**
      * 领取后有效天数
      */
     @TableField("valid_days")
@@ -144,7 +138,7 @@ public class Coupon implements Serializable {
     private LocalDateTime validEnd;
 
     /**
-     * 状态：0草稿 1上架 2已下架 3已过期 4已作废
+     * 状态：0草稿 1上架 2已下架 3已过期
      */
     @TableField("status")
     private CouponStatusEnum status;

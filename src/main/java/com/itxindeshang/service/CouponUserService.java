@@ -32,4 +32,12 @@ public interface CouponUserService extends IService<CouponUser> {
      * @param userId 用户 ID
      */
     void evictUserListCache(Long userId);
+
+    /**
+     * 清掉持有某张券的所有用户的“我的优惠券”列表缓存。
+     * 上架/下架会改变 myList 中的模板状态，需要在事务提交后调用。
+     *
+     * @param couponId 券模板 ID
+     */
+    void evictUserListCacheByCouponId(Long couponId);
 }

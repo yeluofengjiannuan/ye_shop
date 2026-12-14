@@ -72,18 +72,6 @@ public class CouponUser implements Serializable {
     private Integer expiredCount;
 
     /**
-     * 已作废数量（运营手动作废）
-     */
-    @TableField("invalidated_count")
-    private Integer invalidatedCount;
-
-    /**
-     * 已退款数量
-     */
-    @TableField("refunded_count")
-    private Integer refundedCount;
-
-    /**
      * 过期时间
      */
     @DateTimeFormat(pattern = DatePatternConstants.DATE_TIME_FORM)

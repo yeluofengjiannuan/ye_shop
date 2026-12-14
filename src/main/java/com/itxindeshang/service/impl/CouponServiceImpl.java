@@ -41,6 +41,8 @@ import org.springframework.lang.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.fasterxml.jackson.core.type.TypeReference;
 
@@ -114,7 +116,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
 
         // 4. 填充初始化数量字段
         coupon.setReceiveQty(0);
-        coupon.setUsedQty(0);
         coupon.setStatus(CouponStatusEnum.DRAFT);
 
         // 5. 无门槛券强制门槛为0
@@ -341,6 +342,9 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
             throw ResultCode.COUPON_NOT_ON_SHELF.exception();
         }
         LocalDateTime now = LocalDateTime.now();
+        if (coupon.getReleaseTime() != null && now.isBefore(coupon.getReleaseTime())) {
+            throw ResultCode.ACTIVITY_NOT_STARTED.exception();
+        }
         if (coupon.getValidStart() != null && now.isBefore(coupon.getValidStart())) {
             throw ResultCode.ACTIVITY_NOT_STARTED.exception();
         }
@@ -409,13 +413,10 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 .lockedCount(0)
                 .usedCount(0)
                 .expiredCount(0)
-                .invalidatedCount(0)
-                .refundedCount(0)
                 .expireTime(expireTime)
                 .createTime(LocalDateTime.now())
                 .build();
-        // 用户持有券列表缓存失效，下次查询时重建
-        RedisConnector.delete(RedisKeyGenerator.couponUserList(userId));
+        // 用户券列表缓存在 MQ 消费落库并提交后再清，避免旧列表被重新缓存
         return Result.success(couponUser);
     }
 
@@ -444,8 +445,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 .lockedCount(0)
                 .usedCount(0)
                 .expiredCount(0)
-                .invalidatedCount(0)
-                .refundedCount(0)
                 .expireTime(expireTime) //补全过期时间
                 .build();
 
@@ -510,8 +509,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                         .lockedCount(0)
                         .usedCount(0)
                         .expiredCount(0)
-                        .invalidatedCount(0)
-                        .refundedCount(0)
                         .expireTime(resolveExpireTime(coupon))
                         .createTime(LocalDateTime.now())
                         .build();
@@ -577,6 +574,15 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 log.error("恢复优惠券失败, couponId={}", coupon.getId(), e);
             }
         }
+
+        // 下架券的已发券仍会过期，到期 ZSet 和模板详情不能只恢复在架券
+        List<Coupon> shelfCoupons = couponMapper.selectShelfCoupons();
+        try {
+            warmCouponDetailCache(shelfCoupons);
+            updateCouponExpiryCaches(shelfCoupons);
+        } catch (Exception e) {
+            log.error("恢复优惠券模板/过期缓存失败", e);
+        }
     }
 
     // =============================================
@@ -592,18 +598,18 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         String receivedKey = RedisKeyGenerator.couponReceivedKey(couponId);
         String receiveQtyKey = RedisKeyGenerator.couponReceiveQtyKey(couponId);
 
-        // ===== 第一步：期望的已领取数量 = DB 已落库的 receive_qty =====
-        // 在途消息（已通过 Lua 预扣、还没落库）不在这里补，
-        // 它们落库后下一轮对账会自动把 Redis 的值抬上来；宁可短暂少算，也不要永久多算
-        int expectedReceiveQty = coupon.getReceiveQty();
+        int dbReceiveQty = coupon.getReceiveQty() == null ? 0 : coupon.getReceiveQty();
 
-        // ===== 第二步：读 Redis 当前值，对比修正 =====
+        // ===== 第二步：读 Redis 当前值，只升不降 =====
+        // Redis 的 receiveQty 可能包含尚未落库的在途 MQ 预扣；不能直接降回 DB 值，
+        // 否则会多放名额。失败消息按约定人工清理，不在这里自动回退。
         String currentReceiveQtyStr = stringRedisTemplate.opsForValue().get(receiveQtyKey);
-        int redisReceiveQty = currentReceiveQtyStr != null ? Integer.parseInt(currentReceiveQtyStr) : -1;
-        if (redisReceiveQty != expectedReceiveQty) {
-            log.warn("库存receiveQty偏差修正, couponId={}, redis当前={}, 期望={}, 偏差={}",
-                    couponId, redisReceiveQty, expectedReceiveQty, redisReceiveQty - expectedReceiveQty);
-            stringRedisTemplate.opsForValue().set(receiveQtyKey, String.valueOf(expectedReceiveQty));
+        int redisReceiveQty = currentReceiveQtyStr != null ? Integer.parseInt(currentReceiveQtyStr) : 0;
+        int recoveredReceiveQty = Math.max(redisReceiveQty, dbReceiveQty);
+        if (currentReceiveQtyStr == null || redisReceiveQty != recoveredReceiveQty) {
+            log.warn("库存receiveQty偏差修正, couponId={}, redis当前={}, DB={}, 恢复为={}",
+                    couponId, currentReceiveQtyStr, dbReceiveQty, recoveredReceiveQty);
+            stringRedisTemplate.opsForValue().set(receiveQtyKey, String.valueOf(recoveredReceiveQty));
         }
         // ===== 第三步：重建已领取用户集合
         List<CouponUser> receivedUsers = couponUserMapper.selectList(
@@ -643,8 +649,8 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
             stringRedisTemplate.expire(receivedKey, ttl, TimeUnit.SECONDS);
         }
         stringRedisTemplate.opsForValue().setIfAbsent(stockKey, String.valueOf(coupon.getTotalQty()));
-        log.info("Redis恢复完成, couponId={}, dbReceiveQty={}, expectedReceiveQty={}",
-                couponId, coupon.getReceiveQty(), expectedReceiveQty);
+        log.info("Redis恢复完成, couponId={}, dbReceiveQty={}, recoveredReceiveQty={}",
+                couponId, dbReceiveQty, recoveredReceiveQty);
     }
 
     // =============================================
@@ -661,34 +667,46 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
      */
     @Override
     public void updateCouponRedisCache() {
-        List<Coupon> couponList = lambdaQuery().eq(Coupon::getStatus, 1).list();
-        // 使用 Redis 管道 (Pipelined) 批量更新优惠券的基础信息缓存 (Hash结构)
-        // 这样可以减少网络往返次数，提高写入性能,存coupon细节后续showList的时候可以使用
+        // 下架券的已发券仍可用/仍需过期，模板详情和过期 ZSet 要覆盖上架 + 下架
+        List<Coupon> couponList = lambdaQuery()
+                .in(Coupon::getStatus, CouponStatusEnum.ON_SHELF.getCode(), CouponStatusEnum.OFF_SHELF.getCode())
+                .list();
+        warmCouponDetailCache(couponList);
+        updateCouponExpiryCaches(couponList);
+    }
+
+    /**
+     * 批量写模板详情缓存（上架 + 下架券都写，下架券的已发券仍要能下单）
+     */
+    private void warmCouponDetailCache(List<Coupon> couponList) {
+        if (CollectionUtils.isEmpty(couponList)) {
+            return;
+        }
         RedisConnector.executePipelined(new SessionCallback<>() {
             @Override
             public <K, V> Object execute(@Nullable RedisOperations<K, V> operations) throws DataAccessException {
                 for (Coupon coupon : couponList) {
-                    String key = RedisKeyGenerator.couponDetail(coupon.getId());
-                    //每个存hashkey
-                    RedisConnector.setHashObject(key, coupon);//不设置ttl，根据需求下架
+                    RedisConnector.setHashObject(RedisKeyGenerator.couponDetail(coupon.getId()), coupon);
                 }
                 return null;
             }
         });
+    }
 
-        //couponId
-        List<Long> couponIdList = couponList.stream().map(Coupon::getId).toList();
-        if (couponIdList.isEmpty()) {
+    /**
+     * 重建模板级/用户券级过期 ZSet；上架和下架券都要覆盖
+     */
+    private void updateCouponExpiryCaches(List<Coupon> couponList) {
+        if (CollectionUtils.isEmpty(couponList)) {
             return;
         }
-        // 查询所有相关的用户领券记录 (CouponUser)，并按 couponId 分组
-        //固定时间结束的
         List<Coupon> couponFixedTimeList = couponList.stream()
                 .filter(coupon -> Objects.equals(coupon.getValidMode(), CouponValidModeEnum.FIXED_TIME.getCode()))
                 .toList();
         updateCouponFixedTimeListCache(couponFixedTimeList);
-        //领取后n天结束的
-        List<Coupon> couponAfterReceiveList = couponList.stream().filter(coupon -> Objects.equals(coupon.getValidMode(), CouponValidModeEnum.AFTER_RECEIVE.getCode()))
+
+        List<Coupon> couponAfterReceiveList = couponList.stream()
+                .filter(coupon -> Objects.equals(coupon.getValidMode(), CouponValidModeEnum.AFTER_RECEIVE.getCode()))
                 .toList();
         updateAfterReceiveListCache(couponAfterReceiveList);
     }
@@ -705,13 +723,16 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         for (Coupon coupon : couponList) {
             LocalDateTime validStart = coupon.getValidStart();
             LocalDateTime validEnd = coupon.getValidEnd();
+            if (validStart == null || validEnd == null) {
+                continue;
+            }
             LocalDateTime now = LocalDateTime.now();
             Long couponId = coupon.getId();
             if (now.isBefore(validStart)) {
                 long timestamp = validStart.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
                 String key = RedisKeyGenerator.couponFixedTimeUnBeginZSet();
                 RedisConnector.opsForZSet().add(key, couponId, timestamp);
-            }  else if (now.isAfter(validStart) && now.isBefore(validEnd)) {
+            } else if (!now.isBefore(validStart) && now.isBefore(validEnd)) {
                 long timestamp = validEnd.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
                 String key = RedisKeyGenerator.couponFixedTimeInProgressZSet();
                 RedisConnector.opsForZSet().add(key, couponId, timestamp);
@@ -782,54 +803,48 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         if (coupon == null) {
             throw ResultCode.COUPON_NOT_FOUND.exception();
         }
-
-        if (coupon.getValidEnd()!=null &&coupon.getValidEnd().isBefore(LocalDateTime.now())) {
-            lambdaUpdate().set(Coupon::getStatus,3).eq(Coupon::getId,couponId).update();
+        if (CouponStatusEnum.ON_SHELF.equals(coupon.getStatus())) {
+            throw ResultCode.ACTIVITY_ALREADY_ON_SHELF.exception();
+        }
+        if (CouponStatusEnum.EXPIRED.equals(coupon.getStatus())) {
             throw ResultCode.COUPON_EXPIRED.exception();
         }
-        if (CouponStatusEnum.VOIDED.equals(coupon.getStatus())) {
-            throw ResultCode.ACTIVITY_VOIDED.exception();
+        if (!CouponStatusEnum.DRAFT.equals(coupon.getStatus())
+                && !CouponStatusEnum.OFF_SHELF.equals(coupon.getStatus())) {
+            throw ResultCode.ON_SHELF_FAILED.exception();
         }
-        //数据库操作：上架
-        if (coupon.getValidEnd() == null || coupon.getValidEnd().isAfter(LocalDateTime.now())) {
-            lambdaUpdate().set(Coupon::getStatus, 1).eq(Coupon::getId,couponId).update();
-            if (CouponStatusEnum.OFF_SHELF.equals(coupon.getStatus())) {
-                couponUserService.lambdaUpdate()
-                        .setSql("unused_count = unused_count + invalidated_count, invalidated_count = 0")
-                        .eq(CouponUser::getCouponId,couponId)
-                        .update();
-            }
 
-            // 内存对象先同步为已上架，避免把下架前的旧状态写进缓存
-            coupon.setStatus(CouponStatusEnum.ON_SHELF);
-            //存couponDetail
-            String couponDetailKey = RedisKeyGenerator.couponDetail(coupon.getId());
-            RedisConnector.setHashObject(couponDetailKey,coupon);
-            //写缓存方便用户领取
-            if (coupon.getReleaseTime().isBefore(LocalDateTime.now())) {
-                // 预热领取计数：之前已经发出去的量要算回来，
-                // 否则下架时清掉的 receiveQty/received 会从 0 开始，重新上架能再发满一遍
-                recoverCouponCounter(couponId);
-                String couponActivityKey = RedisKeyGenerator.couponActivity();
-                RedisConnector.delete(couponActivityKey);
-            } else {
-                //存进这个zSet
-                String couponActivityUnBeginZSetKey = RedisKeyGenerator.couponActivityUnBeginZSet();
-                long timesTemp = coupon.getReleaseTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-                RedisConnector.opsForZSet().add(couponActivityUnBeginZSetKey, couponId, timesTemp);
-            }
-            List<Coupon> couponNew = new ArrayList<>(1 );
-            couponNew.add(coupon);
-            if (CouponValidModeEnum.FIXED_TIME.getCode().equals(coupon.getValidMode())) {
-                updateCouponFixedTimeListCache(couponNew);
-            }
-            return Result.success();
+        LocalDateTime now = LocalDateTime.now();
+        if (coupon.getValidEnd() != null && !coupon.getValidEnd().isAfter(now)) {
+            lambdaUpdate().set(Coupon::getStatus, CouponStatusEnum.EXPIRED.getCode())
+                    .eq(Coupon::getId, couponId).update();
+            throw ResultCode.COUPON_EXPIRED.exception();
         }
-        throw ResultCode.ON_SHELF_FAILED.exception();
+
+        lambdaUpdate().set(Coupon::getStatus, CouponStatusEnum.ON_SHELF.getCode())
+                .eq(Coupon::getId, couponId).update();
+        coupon.setStatus(CouponStatusEnum.ON_SHELF);
+        // 下架券重新上架时不能把已发出的券恢复成未使用（该字段已删除），只刷新模板自身状态
+        RedisConnector.setHashObject(RedisKeyGenerator.couponDetail(couponId), coupon);
+
+        if (coupon.getReleaseTime() == null || !coupon.getReleaseTime().isAfter(now)) {
+            // 计数只补不降，避免覆盖 Redis 里尚未落库的在途预扣
+            recoverCouponCounter(couponId);
+        } else {
+            String couponActivityUnBeginZSetKey = RedisKeyGenerator.couponActivityUnBeginZSet();
+            long releaseTimestamp = coupon.getReleaseTime()
+                    .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            RedisConnector.opsForZSet().add(couponActivityUnBeginZSetKey, couponId, releaseTimestamp);
+        }
+        RedisConnector.delete(RedisKeyGenerator.couponActivity());
+        // 上架、下架都影响 myList 中的 couponStatus
+        updateCouponExpiryCaches(List.of(coupon));
+        evictUserListCacheAfterCommit(couponId);
+        return Result.success();
     }
 
     /**
-     * 优惠券活动下架
+     * 优惠券活动下架：只停止新领取，已发出的券仍然可用、仍按原过期时间过期
      * @param couponId 活动id
      */
     @Override
@@ -842,31 +857,44 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         if (!CouponStatusEnum.ON_SHELF.equals(coupon.getStatus())) {
             throw ResultCode.ACTIVITY_OFF_SHELF.exception();
         }
-        if (coupon.getValidMode() == 2) {
-            //领取后n天过期的优惠券下架直接作废
-            lambdaUpdate().set(Coupon::getStatus, 4).eq(Coupon::getId, couponId).update();
-            //删除couponDetail
-            String couponDetail = RedisKeyGenerator.couponDetail(couponId);
-            //正常下架就让redis跑完过期
-            RedisConnector.delete(couponDetail);
-        } else {
-            //设为下架后续有机会重新上架
-            lambdaUpdate().set(Coupon::getStatus,2).eq(Coupon::getId,couponId).update();
-            //先设置为作废，在活动能开启的情况下设置为
-            couponUserService.lambdaUpdate()
-                    .setSql("invalidated_count = invalidated_count + unused_count, unused_count = 0")
-                    .eq(CouponUser::getCouponId,couponId)
-                    .update();
-        }
-        //修改couponActivityRedis
-        String couponActivityKey = RedisKeyGenerator.couponActivity();
-        RedisConnector.delete(couponActivityKey);
-        //清除相关缓存
-        RedisConnector.delete(RedisKeyGenerator.couponDetail(couponId));
-        RedisConnector.delete(RedisKeyGenerator.couponReceivedKey(couponId));
-        RedisConnector.delete(RedisKeyGenerator.couponReceiveQtyKey(couponId));
-        RedisConnector.delete(RedisKeyGenerator.couponStockKey(couponId));
+
+        lambdaUpdate().set(Coupon::getStatus, CouponStatusEnum.OFF_SHELF.getCode())
+                .eq(Coupon::getId, couponId).update();
+        coupon.setStatus(CouponStatusEnum.OFF_SHELF);
+        // 保留下架券的模板详情：用户已领取的券仍可能用于下单
+        RedisConnector.setHashObject(RedisKeyGenerator.couponDetail(couponId), coupon);
+
+        // 停止新领取，不再参与发行时间预热
+        RedisConnector.opsForZSet().remove(RedisKeyGenerator.couponActivityUnBeginZSet(), couponId);
+        RedisConnector.delete(RedisKeyGenerator.couponActivity());
+
+        // 有效期 ZSet、用户券过期 ZSet、Redis 领取计数都保留：
+        // 在途领取不能被冲掉，已发券仍要按原有效期过期
+        evictUserListCacheAfterCommit(couponId);
         return Result.success();
+    }
+
+    /**
+     * 上架/下架需要更新 myList 里的模板状态；缓存清理放到事务提交之后
+     */
+    private void evictUserListCacheAfterCommit(Long couponId) {
+        Runnable action = () -> {
+            try {
+                couponUserService.evictUserListCacheByCouponId(couponId);
+            } catch (Exception e) {
+                log.warn("清理用户优惠券列表缓存失败, couponId={}", couponId, e);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     /**
@@ -905,7 +933,12 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
             Map<Long, Coupon> couponMap = couponList.stream().collect(Collectors.toMap(Coupon::getId, coupon -> coupon));
             couponUserList = list.stream().map(couponUser -> {
                 Coupon coupon = couponMap.get(couponUser.getCouponId());
-                return copyMapper.toCouponUserVO(coupon, couponUser);
+                CouponUserVO vo = copyMapper.toCouponUserVO(coupon, couponUser);
+                // 模板缺失时仍保留原始 couponId，便于前端和排障展示
+                if (vo.getCouponId() == null) {
+                    vo.setCouponId(couponUser.getCouponId());
+                }
+                return vo;
             }).toList();
             // 写入缓存
             try {
@@ -916,7 +949,45 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 log.error("写入用户优惠券缓存序列化异常,key={}", couponUserListKey, e);
             }
         }
-        return  Result.success(couponUserList);
+        // usable 依赖当前时间，缓存命中后也要按当前时间重算
+        enrichUsability(couponUserList);
+        return Result.success(couponUserList);
+    }
+
+    /**
+     * 按当前时间计算用户券是否还能用于新订单。
+     * 下架券只要用户券自身未过期、还有未使用数量，就仍然可用。
+     */
+    void enrichUsability(List<CouponUserVO> couponUserList) {
+        if (CollectionUtils.isEmpty(couponUserList)) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (CouponUserVO vo : couponUserList) {
+            vo.setUsable(false);
+            vo.setUnusableReason(null);
+            if (vo.getCouponId() == null || vo.getCouponStatus() == null) {
+                vo.setUnusableReason("券模板不存在");
+                continue;
+            }
+            if (vo.getExpireTime() != null && !vo.getExpireTime().isAfter(now)) {
+                vo.setUnusableReason("已过期");
+                continue;
+            }
+            if (vo.getUnusedCount() == null || vo.getUnusedCount() <= 0) {
+                vo.setUnusableReason(vo.getLockedCount() != null && vo.getLockedCount() > 0 ? "使用中" : "已用完");
+                continue;
+            }
+            if (CouponStatusEnum.DRAFT.equals(vo.getCouponStatus())) {
+                vo.setUnusableReason("未上架");
+                continue;
+            }
+            if (CouponStatusEnum.EXPIRED.equals(vo.getCouponStatus())) {
+                vo.setUnusableReason("已过期");
+                continue;
+            }
+            vo.setUsable(true);
+        }
     }
 
     /**

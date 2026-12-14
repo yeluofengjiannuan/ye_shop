@@ -20,7 +20,15 @@ public interface CouponMapper extends BaseMapper<Coupon> {
     int deductStock(@Param("couponId") Long couponId,
                     @Param("perUserQty") Integer perUserQty);
 
-    // FIXME: 只过滤了 release_time，已过期的固定时间券仍会被选中；领取后 N 天券又没有 valid_end
+    /**
+     * 可选择/可领取的券：上架且已到发行时间。只用于恢复领取计数。
+     */
     @Select("SELECT * FROM coupon WHERE status = 1 AND release_time< NOW()")
     List<Coupon> selectActiveCoupons();
+
+    /**
+     * 上架 + 下架券。下架券的已发券仍可用、仍需过期，模板详情和过期 ZSet 都按这个范围恢复。
+     */
+    @Select("SELECT * FROM coupon WHERE status IN (1, 2)")
+    List<Coupon> selectShelfCoupons();
 }

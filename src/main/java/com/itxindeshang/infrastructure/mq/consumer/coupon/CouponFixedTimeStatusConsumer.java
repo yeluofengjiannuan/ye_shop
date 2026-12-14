@@ -41,13 +41,12 @@ public class CouponFixedTimeStatusConsumer implements RocketMQListener<Long> {
         //    服务内部会同时清掉受影响用户的“我的优惠券”列表缓存。
         couponUserService.expireByCouponId(couponId);
 
-        // 2. 模板：只有“当前仍是上架中”且“valid_end 确实已经过去”才允许置为过期。
-        //    重新上架会把 valid_end 改到未来，迟到的旧消息自然被这条条件挡住；
-        //    下架（2）、作废（4）的券也不会被过期消息覆盖。
+        // 2. 模板：上架或下架状态且 valid_end 确实已过，都置为 EXPIRED。
+        //    下架券的已发券仍按原有效期失效，模板状态也应随有效期结束。
         boolean updated = couponService.lambdaUpdate()
                 .set(Coupon::getStatus, CouponStatusEnum.EXPIRED.getCode())
                 .eq(Coupon::getId, couponId)
-                .eq(Coupon::getStatus, CouponStatusEnum.ON_SHELF.getCode())
+                .in(Coupon::getStatus, CouponStatusEnum.ON_SHELF.getCode(), CouponStatusEnum.OFF_SHELF.getCode())
                 .le(Coupon::getValidEnd, now)
                 .update();
 

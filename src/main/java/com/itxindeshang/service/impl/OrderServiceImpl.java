@@ -16,12 +16,14 @@ import com.itxindeshang.context.BaseContext;
 import com.itxindeshang.infrastructure.redis.connect.RedisConnector;
 import com.itxindeshang.infrastructure.redis.generator.RedisKeyGenerator;
 import com.itxindeshang.job.delay.CancelUnpaidOrderDelayJob;
+import com.itxindeshang.mapper.CouponMapper;
 import com.itxindeshang.mapper.CouponUserMapper;
 import com.itxindeshang.mapper.OrderMapper;
 import com.itxindeshang.mapper.ProductMapper;
 import com.itxindeshang.pojo.dto.OrderDTO;
 import com.itxindeshang.pojo.dto.OrderItemDTO;
 import com.itxindeshang.pojo.entity.*;
+import com.itxindeshang.pojo.enums.CouponStatusEnum;
 import com.itxindeshang.pojo.enums.OrderPageEnum;
 import com.itxindeshang.pojo.enums.OrderStatusEnum;
 import com.itxindeshang.pojo.enums.PayTypeEnum;
@@ -78,6 +80,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
 
     @Resource
     private CouponUserMapper couponUserMapper;
+
+    @Resource
+    private CouponMapper couponMapper;
 
     /**
      * 订单号冲突最大重试次数（订单号由雪花算法生成，正常不会冲突，这里只做兜底）
@@ -283,6 +288,15 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             context.setCouponUser(couponUser);
             Coupon coupon = RedisConnector.getHashObject(RedisKeyGenerator.couponDetail(couponUser.getCouponId()), Coupon.class);
             if (coupon == null) {
+                // 缓存缺失时回读 DB：下架券的已发券仍可用，不能因为缓存被清就拒绝
+                coupon = couponMapper.selectById(couponUser.getCouponId());
+            }
+            if (coupon == null) {
+                throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
+            }
+            // 下架只停止新领，已发券可用；草稿和已过期模板拒绝
+            if (!CouponStatusEnum.ON_SHELF.equals(coupon.getStatus())
+                    && !CouponStatusEnum.OFF_SHELF.equals(coupon.getStatus())) {
                 throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
             }
             // 活动窗口：固定时间券可能配置 validStart / validEnd

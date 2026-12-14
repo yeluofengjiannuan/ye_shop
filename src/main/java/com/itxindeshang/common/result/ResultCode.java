@@ -90,7 +90,6 @@ public enum ResultCode {
     USER_LEVEL_NOT_MATCH(5015, "您的用户等级不满足领取条件", ""),
     ACTIVITY_OFF_SHELF(5016, "活动已下架，无法参与", ""),
     ACTIVITY_ALREADY_ON_SHELF(5017, "活动已上架，无需重复操作", ""),
-    ACTIVITY_VOIDED(5018, "活动已作废，无法参与", ""),
     ON_SHELF_FAILED(5019, "上架失败，请稍后重试", ""),
     ASYNC_SAVE_FAILED(5020, "数据保存中，请稍后刷新查看", "异步存库失败等待重试"),
     // --- 运营后台：优惠券创建参数校验（给运营人员看的，message 可以更专业） ---

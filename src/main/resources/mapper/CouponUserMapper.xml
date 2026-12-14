@@ -6,8 +6,9 @@
     <update id="updateCancel" parameterType="java.lang.String">
         UPDATE coupon_user cu
         INNER JOIN `order` o ON cu.id = o.coupon_user_id
-        SET cu.unused_count = cu.unused_count + 1,
-        cu.locked_count = cu.locked_count - 1
+        SET cu.unused_count = cu.unused_count + (CASE WHEN cu.expire_time > NOW() THEN 1 ELSE 0 END),
+        cu.locked_count = cu.locked_count - 1,
+        cu.expired_count = cu.expired_count + (CASE WHEN cu.expire_time > NOW() THEN 0 ELSE 1 END)
         WHERE o.order_no = #{orderNo}
     </update>
     <update id="updatePaySuccess">

@@ -80,6 +80,22 @@ public class CouponUserServiceImpl extends ServiceImpl<CouponUserMapper, CouponU
         evictUserListCache(List.of(userId));
     }
 
+    @Override
+    public void evictUserListCacheByCouponId(Long couponId) {
+        if (couponId == null) {
+            return;
+        }
+        List<Long> userIds = lambdaQuery()
+                .select(CouponUser::getUserId)
+                .eq(CouponUser::getCouponId, couponId)
+                .list()
+                .stream()
+                .map(CouponUser::getUserId)
+                .distinct()
+                .toList();
+        evictUserListCache(userIds);
+    }
+
     /**
      * 批量删除这些用户的“我的优惠券”列表缓存（用 pipeline，避免逐个往返）
      */
