@@ -441,6 +441,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 .filter(item -> applicableProductIds.contains(item.getProductId()))
                 .map(OrderItem::getSubtotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+        validateCouponThreshold(context.getCoupon(), applicableAmount);
         BigDecimal couponDiscount = calculateDiscount(context.getCoupon(), applicableAmount);
         // allocateDiscountToItems 改的就是 orderItems 里的同一批对象，不需要再回填一次
         allocateDiscountToItems(
@@ -520,9 +521,33 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     }
 
     /**
+     * 校验优惠券使用门槛：满减券和折扣券都受 conditionAmount 约束。
+     * <p>
+     * 门槛按「适用商品金额」计算（指定商品/分类券只算适用部分），不是商品总额。
+     * 不满足时直接拒绝下单，不能按 0 元优惠继续锁定并消耗优惠券。
+     */
+    void validateCouponThreshold(Coupon coupon, BigDecimal applicableAmount) {
+        if (coupon == null || coupon.getType() == null) {
+            return;
+        }
+        if (coupon.getType() != 1 && coupon.getType() != 2) {
+            return;
+        }
+        BigDecimal threshold = coupon.getConditionAmount();
+        if (threshold != null && threshold.signum() > 0
+                && applicableAmount.compareTo(threshold) < 0) {
+            throw ResultCode.ORDER_COUPON_THRESHOLD_NOT_MET.exception(
+                    "订单金额未达到优惠券使用门槛",
+                    "couponId=" + coupon.getId()
+                            + ", applicableAmount=" + applicableAmount
+                            + ", threshold=" + threshold);
+        }
+    }
+
+    /**
      * 计算折扣价格
      * @param coupon 优惠券
-     * @param totalGoodsAmount 总金额
+     * @param totalGoodsAmount 适用商品金额
      */
     public BigDecimal calculateDiscount(Coupon coupon, BigDecimal totalGoodsAmount) {
         BigDecimal discount = BigDecimal.ZERO;
@@ -535,6 +560,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 break;
 
             case 2: // 折扣
+                // 折扣券同样受门槛约束，未达门槛不产生优惠
+                if (coupon.getConditionAmount() != null
+                        && totalGoodsAmount.compareTo(coupon.getConditionAmount()) < 0) {
+                    break;
+                }
                 // discountAmount 存的是折扣率，如 0.8 表示 8 折
                 discount = totalGoodsAmount.multiply(
                         BigDecimal.ONE.subtract(coupon.getDiscountAmount())

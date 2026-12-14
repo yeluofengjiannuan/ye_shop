@@ -1,5 +1,7 @@
 package com.itxindeshang.service.impl;
 
+import com.itxindeshang.common.exception.BusinessException;
+import com.itxindeshang.common.result.ResultCode;
 import com.itxindeshang.pojo.entity.Coupon;
 import com.itxindeshang.pojo.entity.OrderItem;
 import org.junit.jupiter.api.DisplayName;
@@ -10,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 订单金额与优惠分摊的单元测试：纯计算，不启动 Spring，也不依赖数据库 / Redis。
@@ -34,6 +38,60 @@ class OrderDiscountTest {
                 .isEqualByComparingTo("0");
         assertThat(orderService.calculateDiscount(coupon, new BigDecimal("100")))
                 .isEqualByComparingTo("20");
+    }
+
+    @Test
+    @DisplayName("折扣券：未达门槛不抵扣，达到门槛才按折扣率计算")
+    void percentageCoupon_onlyAppliesWhenThresholdReached() {
+        Coupon coupon = Coupon.builder()
+                .type(2)
+                .conditionAmount(new BigDecimal("199"))
+                .discountAmount(new BigDecimal("0.9"))
+                .maxDiscount(new BigDecimal("100"))
+                .build();
+
+        assertThat(orderService.calculateDiscount(coupon, new BigDecimal("198.99")))
+                .isEqualByComparingTo("0");
+        assertThat(orderService.calculateDiscount(coupon, new BigDecimal("199")))
+                .isEqualByComparingTo("19.90");
+    }
+
+    @Test
+    @DisplayName("门槛校验：满减券、折扣券未达门槛均返回 6017，无门槛券放行")
+    void validateCouponThreshold_rejectsBothCouponTypesBelowThreshold() {
+        Coupon fullReduction = Coupon.builder()
+                .id(1L)
+                .type(1)
+                .conditionAmount(new BigDecimal("100"))
+                .discountAmount(new BigDecimal("20"))
+                .build();
+        Coupon percentage = Coupon.builder()
+                .id(2L)
+                .type(2)
+                .conditionAmount(new BigDecimal("199"))
+                .discountAmount(new BigDecimal("0.9"))
+                .build();
+        Coupon noThreshold = Coupon.builder()
+                .id(3L)
+                .type(3)
+                .discountAmount(new BigDecimal("5"))
+                .build();
+
+        assertThatThrownBy(() -> orderService.validateCouponThreshold(fullReduction, new BigDecimal("99.99")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode())
+                        .isEqualTo(ResultCode.ORDER_COUPON_THRESHOLD_NOT_MET.getCode()));
+        assertThatThrownBy(() -> orderService.validateCouponThreshold(percentage, new BigDecimal("198.99")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode())
+                        .isEqualTo(ResultCode.ORDER_COUPON_THRESHOLD_NOT_MET.getCode()));
+
+        assertThatCode(() -> orderService.validateCouponThreshold(fullReduction, new BigDecimal("100")))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> orderService.validateCouponThreshold(percentage, new BigDecimal("199")))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> orderService.validateCouponThreshold(noThreshold, BigDecimal.ONE))
+                .doesNotThrowAnyException();
     }
 
     @Test

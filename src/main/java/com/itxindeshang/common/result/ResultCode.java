@@ -122,6 +122,7 @@ public enum ResultCode {
     ORDER_PRODUCT_SPEC_NOT_MATCH(6014, "商品规格与商品不匹配", ""),
     ORDER_PRODUCT_PRICE_CHANGED(6015, "商品价格已变动，请刷新页面", ""),
     ORDER_COUPON_LOCK_FAILED(6016, "优惠券锁定失败，请稍后重试", "update coupon_user 影响行数=0"),
+    ORDER_COUPON_THRESHOLD_NOT_MET(6017, "订单金额未达到优惠券使用门槛", "适用商品金额 < coupon.conditionAmount"),
 
     // ==================== 7xxx 用户/地址 ====================
     ADDRESS_NOT_FOUND(7001, "收货地址不存在，请检查后重试", "addressId 不存在或越权"),
