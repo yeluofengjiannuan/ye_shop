@@ -11,6 +11,7 @@
         <result column="nickname" property="nickname" jdbcType="VARCHAR"/>
         <result column="phone" property="phone" jdbcType="VARCHAR"/>
         <result column="user_type" property="userType" jdbcType="TINYINT"/>
+        <result column="level" property="level" jdbcType="TINYINT"/>
         <result column="avatar" property="avatar" jdbcType="VARCHAR"/>
         <result column="openid" property="openid" jdbcType="VARCHAR"/>
         <result column="is_enable" property="isEnable" jdbcType="TINYINT"/>
@@ -65,6 +66,7 @@
         su.phone,
         su.openid,
         su.user_type,
+        su.level,
         su.is_enable,
         su.first_login_time,
         su.last_login_time,
