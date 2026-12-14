@@ -146,7 +146,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         }
         if (order.getStatus() != OrderStatusEnum.PENDING_PAYMENT) {
             throw ResultCode.ORDER_STATUS_INVALID.exception();
-            //TODO:这里只要处于支付状态后就先不得取消，更多逻辑后续优化，因为现在支付模块没处理好，后续回调和退款再优化
+            // TODO: 支付成功后的取消/退款语义尚未实现，目前只有待支付状态允许取消
         }
         //这里加什么判断啊
         cancelUnpaidOrderDelayJob.cancelOrder(orderNo,cancelReason);
@@ -182,7 +182,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
             // 如果更新失败，说明订单可能已经支付过了，或者状态被修改了
             // 这里直接返回成功，告诉支付平台“我收到了”，避免平台一直重试回调
             log.warn("订单 {} 状态非未支付，可能是重复回调，当前状态：{}", orderNo, order.getStatus());
-            //TODO：这里失败的话金额会返回（这里因为没有开始接触微信支付接口先保持现在的逻辑
             return Result.success("订单已处理，无需重复支付");
         }
         // 同事务完成支付副作用：券核销、销量累加、商品同步任务
@@ -272,7 +271,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                     || !Objects.equals(couponUser.getUserId(), Long.valueOf(BaseContext.getUserId()))) {
                 throw ResultCode.ORDER_COUPON_NOT_FOUND.exception();
             }
-            //FIXME:这里和后续可以看情况，看看这个refund的数量究竟要怎么处理，refund就在这里先作为冗余字段，后续可以使用，现在退款先返回数量给unused吧
             if (couponUser.getUnusedCount().equals(0)) {
                 throw ResultCode.ORDER_COUPON_UNAVAILABLE.exception();
             }
@@ -349,7 +347,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 );
             }
             if (!dbSpec.getProductId().equals(item.getProductId())) {
-                //FIXME:同理
                 throw ResultCode.ORDER_PRODUCT_SPEC_NOT_MATCH.exception(
                         "商品【" + dbSpec.getProductName() + "】规格不匹配",
                         "productId=" + item.getProductId() + ", specId=" + item.getSpecId() + " 不属于该商品"
@@ -482,7 +479,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         if (context.getCoupon()!=null) {
             order.setCouponTemplateId(context.getCoupon().getId());
         }
-        //FIXME:数据库新增coupon字段
         // 保存订单主表（order_no 有唯一索引，极端冲突时重新生成再试）
         saveOrderWithRetry(order);
 
@@ -494,7 +490,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 .toList();
         // 保存订单项
         orderItemService.saveBatch(orderItems);
-        //FIXME：这里的addressVO肯定没弄好
         OrderWithItemVO result = copyMapper.orderToOrderWithItemVO(order);
         OrderAddressVO addressVO = copyMapper.orderToOrderAddressVO(order);
         result.setAddress(addressVO);
@@ -528,7 +523,6 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
      * 计算折扣价格
      * @param coupon 优惠券
      * @param totalGoodsAmount 总金额
-     * TODO：这里的优惠券还区分use_scope
      */
     public BigDecimal calculateDiscount(Coupon coupon, BigDecimal totalGoodsAmount) {
         BigDecimal discount = BigDecimal.ZERO;

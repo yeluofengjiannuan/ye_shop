@@ -146,7 +146,6 @@ public class LoginServiceImpl extends ServiceImpl<UserMapper, SysUser> implement
             return;
         }
         String key = RedisKeyGenerator.loginUser(user.getId());
-        //TODO:解释这个4的意义
         HashMap<String, Object> loginUserMap = new HashMap<>(4);
         loginUserMap.put(SysUser.Fields.userInfo, userInfo);
         loginUserMap.put(SysUser.Fields.isEnable, CommonStatus.ACTIVE.getNumber());

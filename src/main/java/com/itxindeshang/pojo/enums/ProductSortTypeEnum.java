@@ -2,7 +2,6 @@ package com.itxindeshang.pojo.enums;
 
 
 import com.itxindeshang.pojo.entity.Product;
-import com.itxindeshang.pojo.vo.ProductVO;
 import com.itxindeshang.pojo.vo.SimpleProductVO;
 import com.itxindeshang.util.DateUtils;
 import lombok.AllArgsConstructor;
@@ -15,7 +14,6 @@ import java.time.LocalDateTime;
 @Getter
 @AllArgsConstructor
 public enum ProductSortTypeEnum {
-    //TODO:sortfield换成那个product.field.---
     DEFAULT("default", "sales_count DESC",Product.Fields.salesCount, CommonSortTypeEnum.DESC,"默认按照销量排行"),
     PRICE_ASC("priceAsc", "price ASC",Product.Fields.price,CommonSortTypeEnum.ASC, "价格升序"),
     PRICE_DESC("priceDesc", "price DESC", Product.Fields.price,CommonSortTypeEnum.DESC, "价格降序"),
@@ -94,7 +92,6 @@ public enum ProductSortTypeEnum {
         }
         return sortValue;
     }
-    //TODO:非空参数校验
 
     /**
      *  获取末尾查询值

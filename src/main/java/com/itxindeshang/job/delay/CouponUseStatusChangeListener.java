@@ -57,7 +57,6 @@ public class CouponUseStatusChangeListener {
      */
     @EventListener(ApplicationReadyEvent.class)
     public void startListen() {
-        //TODO：写个线程允许查看存在的活动但未开始领取的，开启时间就让其可以领取
         threadPool.execute(() -> loopListen(RedisKeyGenerator.couponFixedTimeUnBeginZSet()));
         threadPool.execute(() -> loopListen(RedisKeyGenerator.couponFixedTimeInProgressZSet()));
         threadPool.execute(() -> loopListen(RedisKeyGenerator.couponAfterReceiveTimeInProgressZSet()));
@@ -214,14 +213,12 @@ public class CouponUseStatusChangeListener {
             return;
         }
         //活动未发放->活动上线
-        //FIXME：这里的key名称可以修改为zSet后缀的
         if (zSetKey.equals(RedisKeyGenerator.couponActivityUnBeginZSet())) {
             //拿到coupon类型
             String couponDetailListKey = RedisKeyGenerator.couponDetail(couponId);
             Coupon coupon = RedisConnector.getHashObject(couponDetailListKey, Coupon.class);
             if (coupon == null) {
                 // 数据不完整无法预热，直接返回，由 loopListen 统一移除
-                //FIXME：我也不知道什么情况会==null
                 return;
             }
             //上线活动预热,清空couponActivity后续查询会自己填充的

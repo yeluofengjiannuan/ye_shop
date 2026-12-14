@@ -88,7 +88,6 @@ public class CustomRealm extends AuthorizingRealm {
         String userId = (String) jwtToken.getPrincipal();
         Claims claims = jwtToken.getClaims(); // 直接获取 Filter 解析好的 Claims
         // 验证 userId 是否一致（双重校验）
-        //TODO 此处可以优化为缓存,记得换常量
         String jwtUserId = claims.get(JWTTokenClaimsConstant.SYS_USER_ID).toString();
         if (!userId.equals(jwtUserId)) {
             log.error("Token篡改：传入userId={}，JWT解析userId={}", userId, jwtUserId);
@@ -103,14 +102,12 @@ public class CustomRealm extends AuthorizingRealm {
                 throw new UnknownAccountException(ResultCode.NO_TOKEN.getMessage());
             }
             UserInfo userInfo = copyMapper.sysUserToUserInfo(user);
-            //TODO:这里就是没有检验导致出问题
             loginServiceImpl.setUserInfoToRedis(user, userInfo);
             user.setUserInfo(userInfo);
             // 凭证必须是 token 字符串：Shiro 默认的 SimpleCredentialsMatcher 会把它和
             // 提交上来的 JWTToken.getCredentials()（String）做 equals，传 JWTToken 对象必然不相等
             return new SimpleAuthenticationInfo(user, tokenChecked, this.getName());
         }
-        //TODO:为什么查到能出现isNotEnable
         if (!userMap.get(SysUser.Fields.isEnable).equals(CommonStatus.ACTIVE.getNumber())) {
             throw new DisabledAccountException(ResultCode.ACCOUNT_LOCKED.getMessage());
 
@@ -120,7 +117,7 @@ public class CustomRealm extends AuthorizingRealm {
         List<SysPermission> sysPermissionList = (List<SysPermission>) userMap.get(SysUser.Fields.sysPermissionList);
         UserInfo userInfo = (UserInfo) userMap.get(SysUser.Fields.userInfo);
 
-        //TODO：这里的校验其实是有问题，出现空集合还能通过，后续记得更改，现在可以通过方便测试而已
+        // TODO: 空角色/空权限集合目前也会通过，仅为了测试方便，需要收紧
         if (Objects.isNull(sysRoleList) || Objects.isNull(sysPermissionList) || Objects.isNull(userInfo)) {
             throw new UnknownAccountException(ResultCode.NO_TOKEN.getMessage());
 
@@ -131,7 +128,6 @@ public class CustomRealm extends AuthorizingRealm {
                 .sysPermissionList(sysPermissionList)
                 .userInfo(userInfo)
                 .build();
-        //TODO：检验是否有问题
         return new SimpleAuthenticationInfo(user, tokenChecked, this.getName());
     }
 }

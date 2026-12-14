@@ -7,7 +7,6 @@ import com.github.benmanes.caffeine.cache.CacheLoader;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.itxindeshang.common.constant.CaffeineConstant;
-import com.itxindeshang.mapper.CategoryMapper;
 import com.itxindeshang.mapper.ProductSearchKeywordMapper;
 import com.itxindeshang.pojo.entity.Category;
 import com.itxindeshang.pojo.entity.ProductSearchKeyword;
@@ -25,9 +24,6 @@ import java.util.stream.Collectors;
 public class CaffenineConfig {
     @Resource
     private ProductSearchKeywordMapper productSearchKeywordMapper;
-    //TODO:依赖循环了
-    @Resource
-    private CategoryMapper categoryMapper;
 
     /**
      * 商品搜索关键词缓存
@@ -50,7 +46,6 @@ public class CaffenineConfig {
     }
 
 
-    //TODO:把这个方法抽出来，utils也好
     private List<String> getHotProductSearchKeywordListUser() {
         LambdaQueryWrapper<ProductSearchKeyword> productSearchKeywordLambdaQueryWrapper = new LambdaQueryWrapper<>();
         productSearchKeywordLambdaQueryWrapper

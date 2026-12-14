@@ -60,7 +60,6 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
      */
     public List<Category> categorytree() {
         // 如果缓存为空，触发一次刷新
-        //TODO:缓存穿透
         List<Category> tree = categoryTreeCache.getIfPresent(CaffeineConstant.CACHE_KEY_CATEGORY_TREE);
         if (tree == null) {
             refreshCategoryCache();
@@ -255,7 +254,7 @@ public class CategoryServiceImpl extends ServiceImpl<CategoryMapper, Category> i
             List<Long> secondCategoryId = category.getChildren().stream().map(Category::getId).collect(Collectors.toList());
             map.put(hashKey,secondCategoryId);
         }
-        //TODO：一直需要，ttl后续考虑，这里目前只要手动删除
+        // 分类树缓存不设 TTL，只在分类变更时手动删除
         RedisConnector.opsForHash().putAll(categoryTreeKey,map);
     }
 }

@@ -33,7 +33,6 @@ import java.util.stream.Collectors;
 @Service
 public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements CartService {
 
-    //TODO：购物车库存问题看后续是全在order模块处理吗
 
     @Resource
     private RedisCacheTtlProperties redisCacheTtlProperties;
@@ -56,7 +55,7 @@ public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements Ca
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Result<?> addCart(CartProductDTO cartProductDTO) {
-        //TODO:异步到库，结算时强制save到库
+        // TODO: 购物车落库目前同步写 DB，后续可改异步并在结算时强制落库
         String userId = BaseContext.getUserId();
         Long productId = cartProductDTO.getProductId();
         Long specId = cartProductDTO.getSpecId();
@@ -141,7 +140,6 @@ public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements Ca
         // 将 DB 旧数据与前端增量合并，原子写入 Redis
         StringRedisConnector.opsForHash().put(cartKey, cartHashKey,String.valueOf(currentQuantity + quantity));
         StringRedisConnector.expire(cartKey, redisCacheTtlProperties.getCartTtl(), TimeUnit.SECONDS);
-        //TODO: 后续异步存库
         boolean update = lambdaUpdate()
                 .eq(Cart::getSpecId, specId)
                 .eq(Cart::getUserId, userId)
@@ -188,7 +186,6 @@ public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements Ca
         // ========== 第三步：极速读取 Redis ==========
         Map<String, String> redisCartMap = StringRedisConnector.opsForHash().entries(cartKey);
         // ========== 第四步：内存拼装与状态判定 ==========
-        //TODO：这里redis没有数据库有的就可以去回填，性能是没差多少就是了
         List<CartItem> cartItems = dbCartList.stream()
                 // 【核心逻辑】：只保留在 detailMap 中能找到的商品（查不到的直接剔除）
                 .filter(cart -> detailMap.containsKey(cart.getSpecId()))
@@ -215,7 +212,6 @@ public class CartServiceImpl extends ServiceImpl<CartMapper, Cart> implements Ca
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Result<Void> clearCart() {
-        //TODO:后期看看有没有并发风险
         String userId = BaseContext.getUserId();
         String cartKey = RedisKeyGenerator.cartKey(userId);
         StringRedisConnector.delete(cartKey);

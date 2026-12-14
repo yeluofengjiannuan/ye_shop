@@ -54,8 +54,7 @@ import java.util.stream.Collectors;
 @Service
 @Slf4j
 public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> implements CouponService {
-    //TODO:管理员主动分发给指定用户4的方法，增加user实体类的level字段
-    //TODO：这里就是领取后n天过期的券是随时能领的，只有管理员主动下架，后续再优化这里的逻辑
+    // TODO: 管理员定向发券（指定用户/等级）尚未实现
     @Resource
     private CopyMapper copyMapper;
 
@@ -714,7 +713,6 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 String key = RedisKeyGenerator.couponFixedTimeUnBeginZSet();
                 RedisConnector.opsForZSet().add(key, couponId, timestamp);
             }  else if (now.isAfter(validStart) && now.isBefore(validEnd)) {
-                //FIXME：时间戳转换，地区现在是默认，实战可以主动指定时间戳地区
                 long timestamp = validEnd.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
                 String key = RedisKeyGenerator.couponFixedTimeInProgressZSet();
                 RedisConnector.opsForZSet().add(key, couponId, timestamp);

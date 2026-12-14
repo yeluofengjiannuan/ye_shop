@@ -2,20 +2,17 @@ package com.itxindeshang.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.itxindeshang.pojo.entity.Product;
-import com.itxindeshang.pojo.enums.ProductSortTypeEnum;
 import com.itxindeshang.pojo.vo.ProductSpecVO;
 import com.itxindeshang.pojo.vo.ProductVO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 import java.util.Map;
 
 @Mapper
 public interface ProductMapper extends BaseMapper<Product> {
-    //TODO:时间的对比逻辑可能需要优化
     /**
      *  游标查询分类下商品列表
      * @param categoryId 分类Id

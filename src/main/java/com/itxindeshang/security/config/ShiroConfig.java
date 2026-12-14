@@ -135,7 +135,6 @@ public class ShiroConfig {
         Map<String, String> filterChainDefinitionMap = new LinkedHashMap<>();
         // 公开接口（无需认证）
 
-         //TODO：这里是我的项目后续自己安排的
         filterChainDefinitionMap.put("/api/user/login/**", "anon");
         filterChainDefinitionMap.put("/api/user/refresh/**", "anon");
         filterChainDefinitionMap.put("/api/user/create/account", "anon");
@@ -170,7 +169,6 @@ public class ShiroConfig {
 
         // 静态资源（JS/CSS/字体等）
         filterChainDefinitionMap.put("/webjars/**", "anon");
-        //TODO：测试完记得弄回来
         filterChainDefinitionMap.put("/**", "jwt");
         return filterChainDefinitionMap;
     }

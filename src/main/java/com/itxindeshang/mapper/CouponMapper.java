@@ -20,7 +20,7 @@ public interface CouponMapper extends BaseMapper<Coupon> {
     int deductStock(@Param("couponId") Long couponId,
                     @Param("perUserQty") Integer perUserQty);
 
-    //FIXME:这里肯定有问题，至少要大于券的发放时间，不止，有的压根就没有vaildend
+    // FIXME: 只过滤了 release_time，已过期的固定时间券仍会被选中；领取后 N 天券又没有 valid_end
     @Select("SELECT * FROM coupon WHERE status = 1 AND release_time< NOW()")
     List<Coupon> selectActiveCoupons();
 }

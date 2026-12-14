@@ -16,6 +16,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
@@ -91,6 +92,14 @@ public class GlobalExceptionHandler {
         log.warn("缺少请求参数: {}", e.getParameterName());
         return Result.error(HttpResponseStatus.BAD_REQUEST.code(), ResultCode.PARAM_INVALID.getCode(),
                 "缺少必填参数: " + e.getParameterName());
+    }
+
+    // 参数类型不对（比如 productId=abc）：400，不要掉进 500 兜底
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public Result<?> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
+        log.warn("参数类型不匹配: {}={}", e.getName(), e.getValue());
+        return Result.error(HttpResponseStatus.BAD_REQUEST.code(), ResultCode.PARAM_INVALID.getCode(),
+                "参数格式错误: " + e.getName());
     }
 
     // 兜底：系统异常 HTTP 500

@@ -39,12 +39,4 @@ public class BusinessException extends RuntimeException {
         this.message = message;
         this.detail = detail;
     }
-
-    //FIXME：老代码/子类都靠它，后续需要优化掉的
-    public BusinessException(String message) {
-        super(message);
-        this.code = 500;           // 默认用系统错误码（或你想用别的也行）
-        this.message = message;
-        this.detail = "";
-    }
 }

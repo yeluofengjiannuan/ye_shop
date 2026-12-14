@@ -49,8 +49,6 @@ import static java.lang.Thread.sleep;
 @Slf4j
 @Service
 public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> implements ProductService {
-    //TODO:查询商品浏览量提高在redis展示修改，身份唯一标识防止浏览量暴涨，后续补充redis相关
-    //TODO:前端如果传个 "abc" productId 的校验就是问题了，要解决
 
     @Resource
     private ProductMapper productMapper;
@@ -120,9 +118,8 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         }
         Long categoryParentId = category.getParentId();
         //商品不得出现在第一级分类
-        //TODO:这是二级分类下才能这样，后续考虑增加分级代码无法复用，考虑优化
+        // TODO: 目前只支持二级分类，多级分类下这段校验需要调整
         if (DataConstant.ZERO_LONG.equals(categoryParentId)) {
-            //TODO:事务只认异常，这里要抛异常
             //业务异常，商品不得出现在第一级分类
             throw new BusinessException(ResultCode.PRODUCT_CATEGORY_INVALID.getCode(), ResultCode.PRODUCT_CATEGORY_INVALID.getMessage());
         }
@@ -183,7 +180,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         List<ProductDocument> productDocuments = productDocumentService.searchByCursorByCategoryId(
                 querySize, productSortTypeEnum, sortValue, sortId, categoryId, isFirstCategoryId);
         List<SimpleProductVO> queryList =productDocuments.stream().map(copyMapper::ProductDocumentToSimpleProductVO).toList();
-        return getCursorCommonResult(queryList,querySize, productSortTypeEnum, sortType);//FIXME：这里的游标记得处理
+        return getCursorCommonResult(queryList, querySize, productSortTypeEnum, sortType);
     }
 
     /**
@@ -192,7 +189,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
      * @param keyword 关键词
      * @return 分类游标通用实体
      */
-    //TODO:空传判断AOP
     @Override
     public Result<CursorCommonResult> searchProductList(CursorCommonEntity cursorCommonEntity, String keyword) {
         Integer querySize = cursorCommonEntity.getQuerySize();
@@ -227,7 +223,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
     /**
      * 根据商品id查询商品详情
      * @param productId 商品id
-     * TODO：后续看是否加事务
      * @return
      */
     @Override
@@ -235,8 +230,6 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         if (!bloomFilterUtils.contains(productId)) {
             throw new BusinessException(ResultCode.PRODUCT_NOT_FOUND.getCode(), ResultCode.PRODUCT_NOT_FOUND.getMessage());
         }
-        //TODO:这里要增加浏览量的，redis储存加异步增加
-        //方案：uv:product:{id}:{今天日期} {userId},ttl 7天吗，还要考虑异步存硬件如clickHouse，看来得后续rocketmq补充功能了,那现在就先在第一次查出redis的情况下先存sql
         Long userIdLong = null;
         if (isLogin) {
             String userId  = BaseContext.getUserId();
@@ -254,20 +247,19 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
             if (Boolean.TRUE.equals(isFirstView)) {
                 String countKey = RedisKeyGenerator.productViewCount(productId);
                 RedisConnector.opsForValue().increment(countKey);
-                // TODO: 后续异步更新数据库,这里的逻辑后续我再优化为异步，现在直接sql加一
+                // TODO: 浏览量落库目前同步 +1，后续改成异步
                 try {
                     lambdaUpdate()
                             .eq(Product::getId, productId)
                             .setSql("view_count = view_count + 1") // 【修复1】：正确的字段名
                             .update();
                 } catch (Exception e) {
-                    // 浏览量统计属于非核心业务，即使失败也不应阻断商品详情的返回,TODO：常量修改
+                    // 浏览量统计属于非核心业务，失败也不应阻断商品详情返回
                     log.error("更新商品浏览量失败, productId: {}", productId, e);
                 }
             }
         }
 // ================= 第三步：处理收藏状态 =================
-// 【修复】：同样加上 null 保护，防止空指针异常 TODO：这里有那个缓存穿透问题
         // ================= 第三步：处理收藏状态 =================
         if (resultProduct != null) {
             resultProduct.setIsCollection(CommonStatus.INACTIVE.getNumber());

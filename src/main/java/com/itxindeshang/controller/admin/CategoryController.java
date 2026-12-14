@@ -26,7 +26,6 @@ public class CategoryController {
      */
     @GetMapping("/category/tree")
     public Result<List<Category>> showCategorytree() {
-        //TODO：看要不要改方法名称
         return categoryService.showCategorytree();
     }
     /**
@@ -43,7 +42,6 @@ public class CategoryController {
 
     /**
      * 删除分类
-     * TODO：后续再考虑逻辑删除
      * @param categoryId
      * @return
      */
