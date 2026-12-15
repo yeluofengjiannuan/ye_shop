@@ -773,6 +773,10 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         if (OrderPageEnum.ALL == orderPageEnum) {
             return List.of();
         }
+        // 评论/点赞不做，待评价页只按“已完成”统计；售后状态作为预留字段不混入该页
+        if (OrderPageEnum.PENDING_EVALUATION == orderPageEnum) {
+            return List.of(OrderStatusEnum.COMPLETED);
+        }
         return Arrays.stream(OrderStatusEnum.values())
                 .filter(status -> status.getPageCode() == orderPageEnum.getPageCode())
                 .toList();
