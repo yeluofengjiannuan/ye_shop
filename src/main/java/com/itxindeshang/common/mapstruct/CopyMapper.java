@@ -61,6 +61,7 @@ public interface CopyMapper {
 
     OrderItem orderItemDTOToOrderItem(OrderItemDTO orderItemDTO);
     //这里有orderItem->orderItemVO(这算机制吗？好像是自己生成了
+    @Mapping(source = "couponTemplateId", target = "couponId")
     OrderWithItemVO orderToOrderWithItemVO(Order order);
 
     @Mapping(source = "orderDTO.couponUserId",target = "couponUserId")
