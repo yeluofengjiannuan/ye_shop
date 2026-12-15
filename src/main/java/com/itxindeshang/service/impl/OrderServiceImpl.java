@@ -483,6 +483,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         order.setFreight(freight);
         order.setCouponDiscountAmount(couponDiscountAmount);
         order.setTotalAmount(totalGoodsAmount.add(freight).subtract(couponDiscountAmount));
+        // Lombok Builder 不会带上实体字段初始值，这里显式补齐订单初始状态，保证创建响应也有状态
+        order.setStatus(OrderStatusEnum.PENDING_PAYMENT);
+        order.setPayType(PayTypeEnum.UNPAID);
         return order;
     }
 
