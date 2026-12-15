@@ -78,7 +78,7 @@ class CouponReceiveTest {
     private TransactionTemplate transactionTemplate;
 
     @InjectMocks
-    private CouponServiceImpl couponService;
+    private CouponReceiveServiceImpl couponReceiveService;
 
     @BeforeEach
     void setUp() {
@@ -221,7 +221,7 @@ class CouponReceiveTest {
 
         Result<CouponUser> result;
         try (MockedStatic<RedisConnector> ignored = mockStatic(RedisConnector.class)) {
-            result = couponService.receiveCoupon(COUPON_ID, 1);
+            result = couponReceiveService.receiveCoupon(COUPON_ID, 1);
         }
 
         assertThat(result.getSuccess()).isTrue();
@@ -265,7 +265,7 @@ class CouponReceiveTest {
         LocalDateTime before = LocalDateTime.now();
         Result<CouponUser> result;
         try (MockedStatic<RedisConnector> ignored = mockStatic(RedisConnector.class)) {
-            result = couponService.receiveCoupon(COUPON_ID, 1);
+            result = couponReceiveService.receiveCoupon(COUPON_ID, 1);
         }
         LocalDateTime after = LocalDateTime.now();
 
@@ -308,7 +308,7 @@ class CouponReceiveTest {
 
     private void assertRejected(int quantity, ResultCode expected) {
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> couponService.receiveCoupon(COUPON_ID, quantity));
+                () -> couponReceiveService.receiveCoupon(COUPON_ID, quantity));
         assertThat(exception.getCode()).isEqualTo(expected.getCode());
     }
 

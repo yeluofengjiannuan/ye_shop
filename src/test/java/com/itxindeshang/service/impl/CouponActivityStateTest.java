@@ -3,6 +3,7 @@ package com.itxindeshang.service.impl;
 import com.itxindeshang.pojo.UserInfo;
 import com.itxindeshang.pojo.entity.Coupon;
 import com.itxindeshang.pojo.enums.CouponReceiveStateEnum;
+import com.itxindeshang.service.CouponRules;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("领券中心用户领取状态")
 class CouponActivityStateTest {
 
-    private final CouponServiceImpl couponService = new CouponServiceImpl();
     private final LocalDateTime now = LocalDateTime.of(2026, 12, 15, 12, 0);
     private final UserInfo user = UserInfo.builder().id("2").level(2).build();
 
@@ -22,7 +22,7 @@ class CouponActivityStateTest {
     void claimedHasHighestPriority() {
         Coupon coupon = coupon();
 
-        assertThat(couponService.resolveReceiveState(coupon, user, true, false, 0, now))
+        assertThat(CouponRules.resolveReceiveState(coupon, user, true, false, 0, now))
                 .isEqualTo(CouponReceiveStateEnum.CLAIMED);
     }
 
@@ -31,7 +31,7 @@ class CouponActivityStateTest {
     void processingBeforeDatabaseClaimed() {
         Coupon coupon = coupon();
 
-        assertThat(couponService.resolveReceiveState(coupon, user, false, true, 10, now))
+        assertThat(CouponRules.resolveReceiveState(coupon, user, false, true, 10, now))
                 .isEqualTo(CouponReceiveStateEnum.PROCESSING);
     }
 
@@ -51,15 +51,15 @@ class CouponActivityStateTest {
 
         Coupon available = coupon();
 
-        assertThat(couponService.resolveReceiveState(levelMismatch, user, false, false, 10, now))
+        assertThat(CouponRules.resolveReceiveState(levelMismatch, user, false, false, 10, now))
                 .isEqualTo(CouponReceiveStateEnum.LEVEL_MISMATCH);
-        assertThat(couponService.resolveReceiveState(notStarted, user, false, false, 10, now))
+        assertThat(CouponRules.resolveReceiveState(notStarted, user, false, false, 10, now))
                 .isEqualTo(CouponReceiveStateEnum.NOT_STARTED);
-        assertThat(couponService.resolveReceiveState(ended, user, false, false, 10, now))
+        assertThat(CouponRules.resolveReceiveState(ended, user, false, false, 10, now))
                 .isEqualTo(CouponReceiveStateEnum.ENDED);
-        assertThat(couponService.resolveReceiveState(soldOut, user, false, false, 0, now))
+        assertThat(CouponRules.resolveReceiveState(soldOut, user, false, false, 0, now))
                 .isEqualTo(CouponReceiveStateEnum.SOLD_OUT);
-        assertThat(couponService.resolveReceiveState(available, user, false, false, 10, now))
+        assertThat(CouponRules.resolveReceiveState(available, user, false, false, 10, now))
                 .isEqualTo(CouponReceiveStateEnum.AVAILABLE);
     }
 
@@ -69,7 +69,7 @@ class CouponActivityStateTest {
         Coupon coupon = coupon();
         coupon.setReleaseTime(now.plusHours(1));
 
-        assertThat(couponService.resolveReceiveState(coupon, user, false, false, 10, now))
+        assertThat(CouponRules.resolveReceiveState(coupon, user, false, false, 10, now))
                 .isEqualTo(CouponReceiveStateEnum.NOT_STARTED);
     }
 

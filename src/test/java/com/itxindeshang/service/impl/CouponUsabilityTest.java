@@ -13,14 +13,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("用户券可用性")
 class CouponUsabilityTest {
 
-    private final CouponServiceImpl couponService = new CouponServiceImpl();
+    private final CouponQueryServiceImpl couponQueryService = new CouponQueryServiceImpl();
 
     @Test
     @DisplayName("下架券已有未使用数量且未过期：仍可用于下单")
     void offShelfCouponWithUnusedQuantity_isUsable() {
         CouponUserVO vo = vo(CouponStatusEnum.OFF_SHELF, 1, 0, LocalDateTime.now().plusDays(1));
 
-        couponService.enrichUsability(List.of(vo));
+        couponQueryService.enrichUsability(List.of(vo));
 
         assertThat(vo.getUsable()).isTrue();
         assertThat(vo.getUnusableReason()).isNull();
@@ -36,7 +36,7 @@ class CouponUsabilityTest {
         CouponUserVO noTemplate = vo(null, 1, 0, LocalDateTime.now().plusDays(1));
         noTemplate.setCouponId(null);
 
-        couponService.enrichUsability(List.of(draft, expiredTemplate, expiredTime, locked, noTemplate));
+        couponQueryService.enrichUsability(List.of(draft, expiredTemplate, expiredTime, locked, noTemplate));
 
         assertThat(draft.getUsable()).isFalse();
         assertThat(draft.getUnusableReason()).isEqualTo("未上架");
