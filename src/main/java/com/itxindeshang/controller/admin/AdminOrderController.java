@@ -1,0 +1,43 @@
+package com.itxindeshang.controller.admin;
+
+import com.itxindeshang.common.constant.RoleConstant;
+import com.itxindeshang.common.result.PageResult;
+import com.itxindeshang.common.result.Result;
+import com.itxindeshang.pojo.vo.OrderWithItemVO;
+import com.itxindeshang.service.AdminOrderService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
+import org.apache.shiro.authz.annotation.RequiresRoles;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 订单管理后台接口，独立于用户端 /api/order/**。
+ */
+@RestController
+@RequestMapping("/api/admin/order")
+@RequiresRoles(RoleConstant.ADMIN)
+@Tag(name = "订单管理（后台）")
+public class AdminOrderController {
+
+    @Resource
+    private AdminOrderService adminOrderService;
+
+    /**
+     * 全站订单分页列表，可按状态、订单号、下单用户筛选。
+     */
+    @GetMapping("/page/list")
+    @Operation(summary = "管理端全站订单分页列表",
+            description = "不按当前管理员过滤；status 传 OrderStatusEnum.value，如 pendingPayment")
+    public Result<PageResult<OrderWithItemVO>> getOrderListByPage(
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String orderNo,
+            @RequestParam(required = false) Long userId) {
+        return adminOrderService.getOrderListByPage(pageNum, pageSize, status, orderNo, userId);
+    }
+}
