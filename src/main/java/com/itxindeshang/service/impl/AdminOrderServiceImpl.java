@@ -8,20 +8,23 @@ import com.itxindeshang.common.mapstruct.CopyMapper;
 import com.itxindeshang.common.result.PageResult;
 import com.itxindeshang.common.result.Result;
 import com.itxindeshang.common.result.ResultCode;
+import com.itxindeshang.job.delay.CancelUnpaidOrderDelayJob;
 import com.itxindeshang.mapper.OrderMapper;
 import com.itxindeshang.pojo.entity.Order;
 import com.itxindeshang.pojo.enums.OrderStatusEnum;
 import com.itxindeshang.pojo.vo.OrderWithItemVO;
 import com.itxindeshang.service.AdminOrderService;
 import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 
 /**
- * 管理端订单能力：全站订单列表。
+ * 管理端订单能力：全站订单列表、管理员取消。
  */
 @Service
+@Slf4j
 public class AdminOrderServiceImpl implements AdminOrderService {
 
     /**
@@ -34,6 +37,9 @@ public class AdminOrderServiceImpl implements AdminOrderService {
 
     @Resource
     private CopyMapper copyMapper;
+
+    @Resource
+    private CancelUnpaidOrderDelayJob cancelUnpaidOrderDelayJob;
 
     @Override
     public Result<PageResult<OrderWithItemVO>> getOrderListByPage(int pageNum, int pageSize,
@@ -66,6 +72,26 @@ public class AdminOrderServiceImpl implements AdminOrderService {
                 .pageNum(safePageNum)
                 .pageSize(safePageSize)
                 .build());
+    }
+
+    @Override
+    public Result<?> cancelOrder(String orderNo, String cancelReason) {
+        if (StringUtils.isBlank(orderNo)) {
+            throw ResultCode.PARAM_INVALID.exception("订单号不能为空");
+        }
+        Order order = orderMapper.selectOne(Wrappers.<Order>lambdaQuery()
+                .eq(Order::getOrderNo, orderNo));
+        if (order == null) {
+            throw ResultCode.ORDER_NOT_EXIST.exception();
+        }
+        // 管理员可以取消任意用户的订单，但状态口径和用户端一致：只允许待支付
+        if (order.getStatus() != OrderStatusEnum.PENDING_PAYMENT) {
+            throw ResultCode.ORDER_STATUS_INVALID.exception();
+        }
+        String reason = StringUtils.isBlank(cancelReason) ? "管理员取消" : cancelReason;
+        cancelUnpaidOrderDelayJob.cancelOrder(orderNo, reason);
+        log.info("管理员取消订单, orderNo={}, reason={}", orderNo, reason);
+        return Result.success();
     }
 
     private OrderStatusEnum parseStatus(String status) {

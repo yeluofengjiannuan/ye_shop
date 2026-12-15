@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import org.apache.shiro.authz.annotation.RequiresRoles;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -39,5 +40,15 @@ public class AdminOrderController {
             @RequestParam(required = false) String orderNo,
             @RequestParam(required = false) Long userId) {
         return adminOrderService.getOrderListByPage(pageNum, pageSize, status, orderNo, userId);
+    }
+
+    /**
+     * 管理员取消待支付订单，不受用户归属限制。
+     */
+    @PutMapping("/cancel")
+    @Operation(summary = "管理员取消订单", description = "只允许取消待支付订单")
+    public Result<?> cancelOrder(@RequestParam String orderNo,
+                                 @RequestParam(required = false) String cancelReason) {
+        return adminOrderService.cancelOrder(orderNo, cancelReason);
     }
 }
