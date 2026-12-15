@@ -84,6 +84,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     @Resource
     private CouponMapper couponMapper;
 
+    @Resource
+    private OrderMapper orderMapper;
+
     /**
      * 订单号冲突最大重试次数（订单号由雪花算法生成，正常不会冲突，这里只做兜底）
      */
@@ -192,6 +195,36 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         // 同事务完成支付副作用：券核销、销量累加、商品同步任务
         applyPaySuccessSideEffects(order);
         cancelUnpaidOrderDelayJob.setPaidOrderNoToCancelDelayQueue(orderNo);
+        return Result.success();
+    }
+
+    /**
+     * 用户确认收货：待收货 -> 已完成，只能操作自己的订单
+     */
+    @Override
+    public Result<?> confirmReceipt(String orderNo) {
+        Long userId = Long.valueOf(BaseContext.getUserId());
+        Order order = orderMapper.selectOne(Wrappers.<Order>lambdaQuery()
+                .eq(Order::getOrderNo, orderNo)
+                .eq(Order::getUserId, userId));
+        if (order == null) {
+            throw ResultCode.ORDER_NOT_EXIST.exception();
+        }
+        if (order.getStatus() != OrderStatusEnum.PENDING_RECEIPT) {
+            throw ResultCode.ORDER_STATUS_INVALID.exception(
+                    "当前订单状态不支持确认收货，仅待收货订单可确认收货");
+        }
+        int rows = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
+                .set(Order::getStatus, OrderStatusEnum.COMPLETED)
+                .set(Order::getReceiveTime, LocalDateTime.now())
+                .eq(Order::getOrderNo, orderNo)
+                .eq(Order::getUserId, userId)
+                .eq(Order::getStatus, OrderStatusEnum.PENDING_RECEIPT));
+        if (rows == 0) {
+            // 查询后状态被并发修改
+            throw ResultCode.ORDER_STATUS_INVALID.exception(
+                    "当前订单状态不支持确认收货，仅待收货订单可确认收货");
+        }
         return Result.success();
     }
 

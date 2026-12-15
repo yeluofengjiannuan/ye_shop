@@ -17,6 +17,11 @@ public interface OrderService extends IService<Order> {
 
     Result<?> paySuccess(String orderNo);
 
+    /**
+     * 用户确认收货：待收货 -> 已完成，只能操作自己的订单。
+     */
+    Result<?> confirmReceipt(String orderNo);
+
     Result<OrderWithItemVO> getOrderDesc(@NotBlank String orderNo);
 
     Result<PageResult<OrderWithItemVO>> getOrderListByPage(@NotBlank String pageName, int pageNum, int pageSize);

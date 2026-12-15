@@ -46,6 +46,15 @@ public class OrderController {
     public Result<?> paySuccess(@NotBlank String orderNo) {
         return orderService.paySuccess(orderNo);
     }
+
+    /**
+     * 用户确认收货
+     */
+    @PutMapping("/confirmReceipt")
+    public Result<?> confirmReceipt(@RequestParam @NotBlank String orderNo) {
+        return orderService.confirmReceipt(orderNo);
+    }
+
     /**
      * 查看订单详情
      */
