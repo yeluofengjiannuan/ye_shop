@@ -172,20 +172,22 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Result<?> paySuccess(String orderNo) {
-        //1.判断是否存在
-        Order order = lambdaQuery().eq(Order::getOrderNo, orderNo).one();
+        Long userId = Long.valueOf(BaseContext.getUserId());
+        // 1. 判断是否存在，且只允许当前用户支付自己的订单
+        Order order = orderMapper.selectOne(Wrappers.<Order>lambdaQuery()
+                .eq(Order::getOrderNo, orderNo)
+                .eq(Order::getUserId, userId));
         if (order == null) {
             throw ResultCode.ORDER_NOT_EXIST.exception();
         }
-        //订单状态一点要改为支付成功就是待确认
-        // 3. 记录支付时间
-        boolean updateSuccess = lambdaUpdate()
+        // 3. 记录支付时间；支付成功后进入待发货，后续由管理员发货、用户确认收货推进
+        boolean updateSuccess = orderMapper.update(null, Wrappers.<Order>lambdaUpdate()
                 .set(Order::getPayTime, LocalDateTime.now())
                 .set(Order::getPayType, PayTypeEnum.WECHAT_PAY)//这里先写微信支付，后续再看怎么优化
                 .set(Order::getStatus, OrderStatusEnum.PENDING_SHIPMENT)
                 .eq(Order::getStatus, OrderStatusEnum.PENDING_PAYMENT) // 乐观锁思想：检查旧状态
                 .eq(Order::getOrderNo, orderNo)
-                .update();
+                .eq(Order::getUserId, userId)) > 0;
         if (!updateSuccess) {
             // 如果更新失败，说明订单可能已经支付过了，或者状态被修改了
             // 这里直接返回成功，告诉支付平台“我收到了”，避免平台一直重试回调
