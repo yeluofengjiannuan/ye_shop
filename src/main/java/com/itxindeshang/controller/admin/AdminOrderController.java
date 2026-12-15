@@ -51,4 +51,13 @@ public class AdminOrderController {
                                  @RequestParam(required = false) String cancelReason) {
         return adminOrderService.cancelOrder(orderNo, cancelReason);
     }
+
+    /**
+     * 管理员发货：待发货 -> 待收货，不做物流。
+     */
+    @PutMapping("/ship")
+    @Operation(summary = "管理员发货", description = "仅待发货订单可发货，状态推进到待收货")
+    public Result<?> shipOrder(@RequestParam String orderNo) {
+        return adminOrderService.shipOrder(orderNo);
+    }
 }

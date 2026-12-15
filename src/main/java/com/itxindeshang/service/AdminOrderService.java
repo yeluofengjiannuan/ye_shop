@@ -5,7 +5,7 @@ import com.itxindeshang.common.result.Result;
 import com.itxindeshang.pojo.vo.OrderWithItemVO;
 
 /**
- * 管理端订单能力：全站订单列表、管理员取消。
+ * 管理端订单能力：全站订单列表、管理员取消、管理员发货。
  */
 public interface AdminOrderService {
 
@@ -25,4 +25,9 @@ public interface AdminOrderService {
      * 管理员取消订单：只允许取消待支付订单，不受用户归属限制。
      */
     Result<?> cancelOrder(String orderNo, String cancelReason);
+
+    /**
+     * 管理员发货：待发货 -> 待收货，只写发货时间，不做物流。
+     */
+    Result<?> shipOrder(String orderNo);
 }
