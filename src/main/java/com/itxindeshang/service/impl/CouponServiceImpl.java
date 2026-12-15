@@ -991,6 +991,18 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
+     * 管理端全量优惠券列表：按创建时间倒序，直查数据库，保证草稿/下架/过期状态实时
+     */
+    @Override
+    public Result<List<Coupon>> showCouponAdminList() {
+        List<Coupon> coupons = lambdaQuery()
+                .orderByDesc(Coupon::getCreateTime)
+                .orderByDesc(Coupon::getId)
+                .list();
+        return Result.success(coupons);
+    }
+
+    /**
      * 查看couponActivity活动
      */
     @Override

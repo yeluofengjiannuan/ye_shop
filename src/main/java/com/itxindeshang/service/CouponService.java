@@ -36,5 +36,10 @@ public interface CouponService extends IService<Coupon> {
 
     Result<List<Coupon>> showCouponActivityList();
 
+    /**
+     * 管理端全量券列表：包含草稿、上架、下架、过期，不受 activity 缓存影响。
+     */
+    Result<List<Coupon>> showCouponAdminList();
+
     Result<List<CouponUserVO>> showCouponUserList();
 }

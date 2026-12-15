@@ -208,7 +208,14 @@ Redis Lua 预扣
 - 下架、过期模板不返回
 - 尚未到 `validStart` 或已经到 `validEnd` 的固定时间券，由前端按字段展示状态；后续可再补 `receiveState`
 
-### 8.2 我的优惠券 `/api/coupon/myList`
+### 8.2 管理端全量列表 `/api/admin/coupon/list`
+
+- 管理员接口，返回全部状态（草稿、上架、下架、过期）
+- 按 `create_time desc, id desc` 排序
+- 直接查库，不使用 `coupon:activity` 缓存，保证后台看到的状态实时
+- 后台下架/重新上架都用此列表操作，避免下架后从在架列表消失
+
+### 8.3 我的优惠券 `/api/coupon/myList`
 
 返回 `unused_count > 0 || locked_count > 0` 的用户券，VO 增加：
 

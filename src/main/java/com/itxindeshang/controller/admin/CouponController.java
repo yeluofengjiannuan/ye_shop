@@ -67,10 +67,19 @@ public class CouponController {
     }
 
     /**
-     * 查看所有优惠券活动
+     * 查看所有可领取的优惠券活动
      */
     @GetMapping("/coupon/activity")
     public Result<List<Coupon>> showCouponActivity() {
         return couponService.showCouponActivityList();
+    }
+
+    /**
+     * 管理端全量优惠券列表（草稿/上架/下架/过期）
+     */
+    @GetMapping("/admin/coupon/list")
+    @RequiresRoles(RoleConstant.ADMIN)
+    public Result<List<Coupon>> showAdminCouponList() {
+        return couponService.showCouponAdminList();
     }
 }
