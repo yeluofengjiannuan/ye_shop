@@ -5,6 +5,7 @@ import com.itxindeshang.common.result.Result;
 import com.itxindeshang.pojo.dto.CouponCreateDTO;
 import com.itxindeshang.pojo.entity.Coupon;
 import com.itxindeshang.pojo.entity.CouponUser;
+import com.itxindeshang.pojo.vo.CouponActivityVO;
 import com.itxindeshang.pojo.vo.CouponUserVO;
 import com.itxindeshang.service.CouponService;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -70,7 +71,7 @@ public class CouponController {
      * 查看所有可领取的优惠券活动
      */
     @GetMapping("/coupon/activity")
-    public Result<List<Coupon>> showCouponActivity() {
+    public Result<List<CouponActivityVO>> showCouponActivity() {
         return couponService.showCouponActivityList();
     }
 

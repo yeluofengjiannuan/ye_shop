@@ -205,8 +205,14 @@ Redis Lua 预扣
 ### 8.1 领券中心 `/api/coupon/activity`
 
 - 只返回 `status = ON_SHELF` 且 `releaseTime <= now` 的模板
-- 下架、过期模板不返回
-- 尚未到 `validStart` 或已经到 `validEnd` 的固定时间券，由前端按字段展示状态；后续可再补 `receiveState`
+- 模板列表走 `coupon:activity` 缓存，当前用户状态和实时数量每次请求计算，不写入全局缓存
+- 返回 `CouponActivityVO`，包含 `receiveState`、`canReceive`、`remainingQty`
+- `receiveState`：`AVAILABLE / CLAIMED / PROCESSING / NOT_STARTED / ENDED / LEVEL_MISMATCH / SOLD_OUT`
+- 判定优先级：`CLAIMED > PROCESSING > LEVEL_MISMATCH > NOT_STARTED > ENDED > SOLD_OUT > AVAILABLE`
+- `CLAIMED` 查数据库 `coupon_user`，包括已使用/已过期的历史持有记录
+- `PROCESSING` 查 Redis `coupon:received:{couponId}`，处理已预扣但 MQ 尚未落库的窗口
+- `receiveQty` 取数据库与 Redis `coupon:receiveQty:{couponId}` 的较大值，避免领券后「已领 X/Y」等缓存过期
+- 没有活动数据时返回空数组；缓存重建锁竞争返回系统繁忙，不返回配置错误 5012
 
 ### 8.2 管理端全量列表 `/api/admin/coupon/list`
 

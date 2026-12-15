@@ -21,8 +21,10 @@ import com.itxindeshang.mapper.*;
 import com.itxindeshang.pojo.UserInfo;
 import com.itxindeshang.pojo.dto.CouponCreateDTO;
 import com.itxindeshang.pojo.entity.*;
+import com.itxindeshang.pojo.enums.CouponReceiveStateEnum;
 import com.itxindeshang.pojo.enums.CouponStatusEnum;
 import com.itxindeshang.pojo.enums.CouponValidModeEnum;
+import com.itxindeshang.pojo.vo.CouponActivityVO;
 import com.itxindeshang.pojo.vo.CouponUserVO;
 import com.itxindeshang.service.*;
 import jakarta.annotation.Resource;
@@ -330,9 +332,7 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
         if (coupon == null) {
             throw ResultCode.COUPON_NOT_FOUND.exception();
         }
-        // userLimitType = 1 表示不限用户等级
-        if (coupon.getUserLimitType() != 1
-                && !userInfo.getLevel().equals(coupon.getUserLimitType())) {
+        if (!isUserLevelEligible(coupon, userInfo)) {
             throw ResultCode.USER_LEVEL_NOT_MATCH.exception();
         }
         if (!quantity.equals(coupon.getPerUserQty())) {
@@ -356,6 +356,17 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
             throw ResultCode.COUPON_CONFIG_ERROR.exception();
         }
         return coupon;
+    }
+
+    /**
+     * 用户等级是否满足券的领取限制。activity 资格展示和 receive 校验共用。
+     */
+    private boolean isUserLevelEligible(Coupon coupon, UserInfo userInfo) {
+        if (coupon.getUserLimitType() == null || coupon.getUserLimitType() == 1) {
+            return true;
+        }
+        return userInfo != null && userInfo.getLevel() != null
+                && coupon.getUserLimitType().equals(userInfo.getLevel());
     }
 
     /**
@@ -1003,65 +1014,181 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
     }
 
     /**
-     * 查看couponActivity活动
+     * 查看领券中心活动：模板列表走全局缓存，当前用户状态和实时数量每次请求计算
      */
     @Override
-    public Result<List<Coupon>> showCouponActivityList() {
-        String couponActivityKey= RedisKeyGenerator.couponActivity();
-        List<Coupon> coupons = (List<Coupon>)RedisConnector.opsForValue().get(couponActivityKey);
-        //缓存穿透
-        if (!CollectionUtils.isEmpty(coupons)) {
-            //直接拿到，返回就行
-            return Result.success(coupons);
-        } else {
-            //看门狗加分布式锁
-            String couponActivityLockKey =RedisKeyGenerator.couponActivityLock();
-            RLock lock = redissonClient.getLock(couponActivityLockKey);
-            try {
-                boolean isLocked = lock.tryLock(5, 30, TimeUnit.SECONDS);
-                if (isLocked) {
-                    //拿到锁再查一次
-                    coupons = (List<Coupon>)RedisConnector.opsForValue().get(couponActivityKey);
-                    if (!CollectionUtils.isEmpty(coupons)) {
-                        return Result.success(coupons);
-                    }
-                    //查库
-                    coupons = lambdaQuery().eq(Coupon::getStatus, CouponStatusEnum.ON_SHELF).le(Coupon::getReleaseTime,LocalDateTime.now()).list();
-                    if (CollectionUtils.isEmpty(coupons)) {
-                        // 数据库也没数据 -> 存空列表，有效期短一点（如 5 分钟）
-                        RedisConnector.opsForValue().set(couponActivityKey, Collections.emptyList(), 5, TimeUnit.MINUTES);
-                        return Result.success();
-                    }
-                    //缓存回填
-                    RedisConnector.opsForValue().set(couponActivityKey,coupons);
-                    // 有数据 -> 存数据，有效期长一点（如 30 分钟）
-                    // 建议设置随机过期时间防止雪崩，例如 30分钟 + 随机0-10分钟
-                    RedisConnector.opsForValue().set(couponActivityKey, coupons, 30, TimeUnit.MINUTES);
-                    return Result.success(coupons);
-                } else {
-                    Thread.sleep(50);
-                    //上述步骤
-                    coupons = (List<Coupon>)RedisConnector.opsForValue().get(couponActivityKey);
-                    if (!CollectionUtils.isEmpty(coupons)) {
-                        return Result.success(coupons);
-                    } else {
-                        throw ResultCode.COUPON_CONFIG_ERROR.exception();
-                    }
+    public Result<List<CouponActivityVO>> showCouponActivityList() {
+        String couponActivityKey = RedisKeyGenerator.couponActivity();
+        List<Coupon> coupons = (List<Coupon>) RedisConnector.opsForValue().get(couponActivityKey);
+        // 注意：空列表也是有效缓存，不能再用 isEmpty 判定缓存未命中
+        if (coupons != null) {
+            return Result.success(buildCouponActivityVOs(coupons));
+        }
+
+        String couponActivityLockKey = RedisKeyGenerator.couponActivityLock();
+        RLock lock = redissonClient.getLock(couponActivityLockKey);
+        try {
+            boolean isLocked = lock.tryLock(5, 30, TimeUnit.SECONDS);
+            if (isLocked) {
+                coupons = (List<Coupon>) RedisConnector.opsForValue().get(couponActivityKey);
+                if (coupons != null) {
+                    return Result.success(buildCouponActivityVOs(coupons));
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new BusinessException(
-                        ResultCode.LOCK_ERROR.getCode(),
-                        ResultCode.LOCK_ERROR.getMessage(),
-                        ResultCode.LOCK_ERROR.getDetail(),
-                        e  // 保留中断堆栈
-                );
-            }finally {
-                // 【核心】：安全释放锁，无论中间发生了什么，这里一定会执行
-                if (lock.isHeldByCurrentThread()) {
-                    lock.unlock();
+                coupons = lambdaQuery()
+                        .eq(Coupon::getStatus, CouponStatusEnum.ON_SHELF)
+                        .le(Coupon::getReleaseTime, LocalDateTime.now())
+                        .list();
+                if (CollectionUtils.isEmpty(coupons)) {
+                    RedisConnector.opsForValue().set(couponActivityKey, Collections.emptyList(), 5, TimeUnit.MINUTES);
+                    return Result.success(Collections.emptyList());
                 }
+                RedisConnector.opsForValue().set(couponActivityKey, coupons, 30, TimeUnit.MINUTES);
+                return Result.success(buildCouponActivityVOs(coupons));
+            }
+            Thread.sleep(50);
+            coupons = (List<Coupon>) RedisConnector.opsForValue().get(couponActivityKey);
+            if (coupons != null) {
+                return Result.success(buildCouponActivityVOs(coupons));
+            }
+            // 没抢到缓存重建锁，但缓存仍为空：让前端重试，不把 5012 配置错误抛给用户
+            throw ResultCode.SYSTEM_BUSY.exception();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(
+                    ResultCode.LOCK_ERROR.getCode(),
+                    ResultCode.LOCK_ERROR.getMessage(),
+                    ResultCode.LOCK_ERROR.getDetail(),
+                    e
+            );
+        } finally {
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
             }
         }
+    }
+
+    /**
+     * 把缓存中的券模板组装成当前用户的领券中心视图。
+     */
+    private List<CouponActivityVO> buildCouponActivityVOs(List<Coupon> coupons) {
+        if (CollectionUtils.isEmpty(coupons)) {
+            return Collections.emptyList();
+        }
+        LocalDateTime now = LocalDateTime.now();
+        UserInfo userInfo = BaseContext.getUserInfo();
+        String userId = userInfo == null ? null : userInfo.getId();
+        Long userIdLong = null;
+        if (StringUtils.isNotBlank(userId)) {
+            try {
+                userIdLong = Long.valueOf(userId);
+            } catch (NumberFormatException e) {
+                log.warn("领券中心用户ID非法, userId={}", userId);
+            }
+        }
+
+        // 以缓存里的券为准，但仍过滤掉下架/过期状态和未到发行时间的脏缓存
+        List<Coupon> visible = coupons.stream()
+                .filter(coupon -> CouponStatusEnum.ON_SHELF.equals(coupon.getStatus()))
+                .filter(coupon -> coupon.getReleaseTime() == null || !now.isBefore(coupon.getReleaseTime()))
+                .toList();
+        if (visible.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Long> couponIds = visible.stream().map(Coupon::getId).toList();
+        Set<Long> claimedIds = Collections.emptySet();
+        // 查询当前用户已领取的券ID
+        if (userIdLong != null) {
+            claimedIds = couponUserService.lambdaQuery()
+                    .eq(CouponUser::getUserId, userIdLong)
+                    .in(CouponUser::getCouponId, couponIds)
+                    .select(CouponUser::getCouponId)
+                    .list()
+                    .stream()
+                    .map(CouponUser::getCouponId)
+                    .collect(Collectors.toSet());
+        }
+        //
+        List<String> receiveQtyKeys = visible.stream()
+                .map(coupon -> RedisKeyGenerator.couponReceiveQtyKey(coupon.getId()))
+                .toList();
+        List<String> redisReceiveQtyValues = null;
+        try {
+            // 从 Redis 中批量获取领取计数
+            redisReceiveQtyValues = stringRedisTemplate.opsForValue().multiGet(receiveQtyKeys);
+        } catch (Exception e) {
+            log.warn("查询领券中心 Redis 领取计数失败，回退数据库计数", e);
+        }
+        // 组装视图
+        List<CouponActivityVO> result = new ArrayList<>(visible.size());
+        for (int i = 0; i < visible.size(); i++) {
+            Coupon coupon = visible.get(i);
+            int dbReceiveQty = coupon.getReceiveQty() == null ? 0 : coupon.getReceiveQty();
+            int redisReceiveQty = dbReceiveQty;
+            // 从 Redis 中获取领取计数
+            if (redisReceiveQtyValues != null && i < redisReceiveQtyValues.size()) {
+                String value = redisReceiveQtyValues.get(i);
+                if (StringUtils.isNotBlank(value)) {
+                    try {
+                        redisReceiveQty = Math.max(dbReceiveQty, Integer.parseInt(value));
+                    } catch (NumberFormatException e) {
+                        log.warn("领券中心 Redis 领取计数非法, couponId={}, value={}", coupon.getId(), value);
+                    }
+                }
+            }
+            int totalQty = coupon.getTotalQty() == null ? 0 : coupon.getTotalQty();
+            int remainingQty = Math.max(totalQty - redisReceiveQty, 0);
+
+            boolean claimed = claimedIds.contains(coupon.getId());
+            boolean processing = false;
+            // 查询是否正在处理领取该券
+            if (!claimed && StringUtils.isNotBlank(userId)) {
+                try {
+                    processing = Boolean.TRUE.equals(stringRedisTemplate.opsForSet()
+                            .isMember(RedisKeyGenerator.couponReceivedKey(coupon.getId()), userId));
+                } catch (Exception e) {
+                    log.warn("查询领券中心 Redis 已领取集合失败, couponId={}, userId={}", coupon.getId(), userId, e);
+                }
+            }
+
+            CouponReceiveStateEnum state = resolveReceiveState(
+                    coupon, userInfo, claimed, processing, remainingQty, now);
+            CouponActivityVO vo = copyMapper.couponToCouponActivityVO(coupon);
+            vo.setReceiveQty(redisReceiveQty);
+            vo.setRemainingQty(remainingQty);
+            vo.setReceiveState(state);
+            vo.setCanReceive(CouponReceiveStateEnum.AVAILABLE == state);
+            result.add(vo);
+        }
+        return result;
+    }
+
+    /**
+     * 计算当前用户的领取状态。拆出来方便单元测试状态优先级。
+     */
+    CouponReceiveStateEnum resolveReceiveState(Coupon coupon, UserInfo userInfo,
+                                               boolean claimed, boolean processing,
+                                               int remainingQty, LocalDateTime now) {
+        if (claimed) {
+            return CouponReceiveStateEnum.CLAIMED;
+        }
+        if (processing) {
+            return CouponReceiveStateEnum.PROCESSING;
+        }
+        if (!isUserLevelEligible(coupon, userInfo)) {
+            return CouponReceiveStateEnum.LEVEL_MISMATCH;
+        }
+        if ((coupon.getReleaseTime() != null && now.isBefore(coupon.getReleaseTime()))
+                || (coupon.getValidStart() != null && now.isBefore(coupon.getValidStart()))) {
+            return CouponReceiveStateEnum.NOT_STARTED;
+        }
+        if (coupon.getValidEnd() != null && !now.isBefore(coupon.getValidEnd())) {
+            return CouponReceiveStateEnum.ENDED;
+        }
+        Integer perUserQty = coupon.getPerUserQty();
+        if (perUserQty == null || perUserQty <= 0 || remainingQty < perUserQty) {
+            return CouponReceiveStateEnum.SOLD_OUT;
+        }
+        return CouponReceiveStateEnum.AVAILABLE;
     }
 }

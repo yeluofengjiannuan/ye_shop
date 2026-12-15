@@ -41,6 +41,8 @@ public interface CopyMapper {
 
     Coupon couponCreateDTOToCoupon(CouponCreateDTO couponCreateDTO);
 
+    CouponActivityVO couponToCouponActivityVO(Coupon coupon);
+
     @Mapping(source = "coupon.id", target = "couponId")
     @Mapping(source = "coupon.name", target = "couponName")
     @Mapping(source = "coupon.type", target = "type")

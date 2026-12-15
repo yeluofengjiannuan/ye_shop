@@ -6,6 +6,7 @@ import com.itxindeshang.pojo.dto.CouponCreateDTO;
 import com.itxindeshang.pojo.entity.Coupon;
 import com.itxindeshang.pojo.entity.CouponReceiveMessage;
 import com.itxindeshang.pojo.entity.CouponUser;
+import com.itxindeshang.pojo.vo.CouponActivityVO;
 import com.itxindeshang.pojo.vo.CouponUserVO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -34,7 +35,7 @@ public interface CouponService extends IService<Coupon> {
 
     Result<?> offShelf(Long couponId);
 
-    Result<List<Coupon>> showCouponActivityList();
+    Result<List<CouponActivityVO>> showCouponActivityList();
 
     /**
      * 管理端全量券列表：包含草稿、上架、下架、过期，不受 activity 缓存影响。
