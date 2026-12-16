@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 @Component
 public class JWTUtils {
@@ -27,6 +28,8 @@ public class JWTUtils {
         return Jwts.builder()
                 //这个是：存放在JWT中的数据，可以自定义
                 .claims(claims)
+                // 每次签发都带唯一 jti，避免同一秒内重新登录拿到与已登出 token 完全相同的 JWT
+                .id(UUID.randomUUID().toString())
                 //设置过期时间
                 .expiration(exp)
                 //设置签名

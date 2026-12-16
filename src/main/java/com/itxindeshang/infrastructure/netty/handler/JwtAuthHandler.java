@@ -2,6 +2,7 @@ package com.itxindeshang.infrastructure.netty.handler;
 
 import com.itxindeshang.common.constant.JWTTokenClaimsConstant;
 import com.itxindeshang.infrastructure.netty.manager.UserChannelManager;
+import com.itxindeshang.security.token.LoginTokenBlacklist;
 import com.itxindeshang.properties.JWTProperties;
 import com.itxindeshang.util.JWTUtils;
 import io.jsonwebtoken.Claims;
@@ -62,6 +63,9 @@ public class JwtAuthHandler extends ChannelInboundHandlerAdapter {
 
             String token = tokens.get(0);
             Claims claims = JWTUtils.parseJWT(jwtProperties.getUserSecretKey(), token);
+            if (LoginTokenBlacklist.isBlacklisted(token)) {
+                throw new IllegalStateException("Token 已在登出黑名单中");
+            }
             Long userId = Long.valueOf(claims.get(JWTTokenClaimsConstant.SYS_USER_ID).toString());
 
             // 3. 绑定用户信息

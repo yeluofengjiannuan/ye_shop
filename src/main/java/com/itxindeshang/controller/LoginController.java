@@ -46,6 +46,18 @@ public class LoginController {
     }
 
     /**
+     * 退出登录。
+     * <p>
+     * 需要当前 accessToken（走 jwt 过滤器）；refreshToken 可选，
+     * 传入时会删除当前用户对应的 refreshToken。
+     */
+    @PostMapping("/logout")
+    public Result<Void> logout(@RequestHeader("Authorization") String authorization,
+                               @RequestParam(required = false) String refreshToken) {
+        return loginService.logout(authorization, refreshToken);
+    }
+
+    /**
      * 获取登录用户信息
      *
      * @return

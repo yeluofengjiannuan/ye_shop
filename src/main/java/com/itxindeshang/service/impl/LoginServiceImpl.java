@@ -17,8 +17,10 @@ import com.itxindeshang.pojo.entity.SysUser;
 import com.itxindeshang.pojo.enums.CommonStatus;
 import com.itxindeshang.properties.JWTProperties;
 import com.itxindeshang.security.token.JWTToken;
+import com.itxindeshang.security.token.LoginTokenBlacklist;
 import com.itxindeshang.service.LoginService;
 import com.itxindeshang.util.JWTUtils;
+import io.jsonwebtoken.Claims;
 import jakarta.annotation.Resource;
 import jakarta.validation.constraints.NotBlank;
 import org.apache.commons.lang3.StringUtils;
@@ -78,6 +80,26 @@ public class LoginServiceImpl extends ServiceImpl<UserMapper, SysUser> implement
         resultMap.put(JWTToken.ACCESS_TOKEN,accessTokenNew);
         resultMap.put(JWTToken.REFRESH_TOKEN,refreshTokenNew);
         return Result.success(resultMap);
+    }
+
+    @Override
+    public Result<Void> logout(String accessToken, String refreshToken) {
+        Claims claims = JWTUtils.parseJWT(jwtProperties.getUserSecretKey(), accessToken);
+        String currentUserId = BaseContext.getUserId();
+
+        // 只有 refreshToken 确实属于当前用户才删除，避免借别人的 UUID 踢掉对方会话。
+        if (StringUtils.isNotBlank(refreshToken)) {
+            String refreshKey = RedisKeyGenerator.loginRefreshToken(refreshToken);
+            Map<String, Object> refreshTokenMap = RedisConnector.opsForHash().entries(refreshKey);
+            Object tokenUserId = refreshTokenMap.get(JWTTokenClaimsConstant.SYS_USER_ID);
+            if (tokenUserId != null && currentUserId.equals(tokenUserId.toString())) {
+                RedisConnector.delete(refreshKey);
+            }
+        }
+
+        // accessToken 在剩余有效期内进入黑名单：HTTP 后续请求和新的 WebSocket 握手都会被拒绝。
+        LoginTokenBlacklist.blacklist(accessToken, claims.getExpiration());
+        return Result.success();
     }
 
     @Override

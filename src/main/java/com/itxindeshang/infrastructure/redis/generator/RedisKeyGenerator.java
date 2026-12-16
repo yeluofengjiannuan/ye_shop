@@ -30,6 +30,14 @@ public class RedisKeyGenerator {
     }
 
     /**
+     * 登出后的 accessToken 黑名单
+     * login:blacklist: + token 的 SHA-256 指纹
+     */
+    public static String loginTokenBlacklist(String tokenFingerprint) {
+        return RedisConstant.PREFIX_LOGIN + RedisConstant.BLACKLIST + tokenFingerprint;
+    }
+
+    /**
      *  productDetail（静态部分：名称/图片/价格/描述/规格结构，不含库存与销量）
      *  product: + detail: + productId
      */

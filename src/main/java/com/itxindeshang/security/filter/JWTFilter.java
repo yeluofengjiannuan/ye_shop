@@ -7,6 +7,7 @@ import com.itxindeshang.context.BaseContext;
 import com.itxindeshang.pojo.entity.SysUser;
 import com.itxindeshang.properties.JWTProperties;
 import com.itxindeshang.security.token.JWTToken;
+import com.itxindeshang.security.token.LoginTokenBlacklist;
 import com.itxindeshang.util.JWTUtils;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -47,6 +48,12 @@ public class JWTFilter extends AuthenticatingFilter {
     protected AuthenticationToken createToken(ServletRequest servletRequest, ServletResponse servletResponse) throws Exception {
         HttpServletRequest httpRequest = WebUtils.toHttp(servletRequest);
         String token = getRequestToken(httpRequest);
+
+        // 已登出的 token 不再进入认证/缓存流程
+        if (LoginTokenBlacklist.isBlacklisted(token)) {
+            log.debug("Token 已在登出黑名单中");
+            return null;
+        }
 
         // 检查白名单缓存
         if (tokenWhitelistCache != null) {
@@ -117,6 +124,9 @@ public class JWTFilter extends AuthenticatingFilter {
             }
             // 2. 解析 JWT（验证签名、过期时间等）
             Claims claims = JWTUtils.parseJWT(jwtProperties.getUserSecretKey(), tokenStr);
+            if (LoginTokenBlacklist.isBlacklisted(tokenStr)) {
+                throw new UnauthenticatedException(ResultCode.NO_TOKEN.getMessage());
+            }
             String userId = claims.get(JWTTokenClaimsConstant.SYS_USER_ID).toString();
 
             // 构建 Token,这里三个参数全是解析好的
