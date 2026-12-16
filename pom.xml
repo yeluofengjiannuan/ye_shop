@@ -220,11 +220,6 @@
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
 
-        <!-- 显式引入 Jackson（GenericJackson2JsonRedisSerializer 依赖） -->
-        <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
-        </dependency>
 
         <!-- 序列化 Java8 时间类型（LocalDateTime 等） -->
         <dependency>
