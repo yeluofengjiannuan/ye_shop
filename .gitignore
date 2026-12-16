@@ -58,8 +58,14 @@ Thumbs.db  # Windows系统缩略图文件
 *.properties.local
 *.yml.local
 
-/FrontEnd
-
 # 本地占位图片（由 scripts/fetch_images.py 生成，不入库）
 /src/main/resources/static/images/
 
+# 本地数据库 / 图片备份（不提交）
+/backup/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+image/

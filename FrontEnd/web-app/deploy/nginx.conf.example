@@ -1,0 +1,70 @@
+# 野铺前端 · nginx 部署示例
+#
+# 用法：
+#   1. npm run build          产物在 web-app/dist
+#   2. 把 dist 整个目录拷到服务器，例如 /opt/ye-shop/web
+#   3. 把本文件放到 /etc/nginx/conf.d/ye-shop.conf，改 server_name 和 root，然后 nginx -s reload
+#
+# 关键点：
+#   - 前端是 history 路由（createWebHistory），刷新 /product/17 这类地址必须回落到 index.html，
+#     所以要有 try_files ... /index.html
+#   - /api 反代到后端，避免跨域；后端仍然保留自己的 CorsConfig，两者不冲突
+
+server {
+    listen       80;
+    server_name  shop.example.com;
+
+    root  /opt/ye-shop/web;
+    index index.html;
+
+    # 带 hash 的静态资源可以长期缓存
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # 图片占位图（public/ph）体积很小，缓存一天足够
+    location /ph/ {
+        expires 1d;
+    }
+
+    # 商品图：后端静态资源（src/main/resources/static/images/product/*.jpg）
+    location /images/ {
+        proxy_pass  http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        expires 7d;
+    }
+
+    # 接口反代：后端 8080
+    location /api/ {
+        proxy_pass          http://127.0.0.1:8080;
+        proxy_http_version  1.1;
+        proxy_set_header    Host              $host;
+        proxy_set_header    X-Real-IP         $remote_addr;
+        proxy_set_header    X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header    X-Forwarded-Proto $scheme;
+        proxy_read_timeout  30s;
+    }
+
+    # 客服聊天 WebSocket：Netty 独立端口 8888
+    # 前端用 VITE_WS_BASE=wss://shop.example.com 构建，就会连到 wss://shop.example.com/ws/chat
+    location /ws/ {
+        proxy_pass          http://127.0.0.1:8888;
+        proxy_http_version  1.1;
+        proxy_set_header    Upgrade    $http_upgrade;
+        proxy_set_header    Connection "upgrade";
+        proxy_set_header    Host       $host;
+        proxy_read_timeout  3600s;   # WS 长连接，别用默认 60s
+        proxy_send_timeout  3600s;
+    }
+
+    # SPA 回落
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # index.html 不缓存，保证发版后立刻生效
+    location = /index.html {
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+    }
+}

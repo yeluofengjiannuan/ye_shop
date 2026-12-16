@@ -1,0 +1,29 @@
+# ===== 依赖 / 构建产物（永远不要提交）=====
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+package-lock.json.bak
+
+# ===== 本地环境与密钥 =====
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# ===== 编辑器 / 系统 =====
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== 预览与临时文件 =====
+.preview/
+*.log
+*.tmp
+web-app/src/**/*.local.*
+
+# npm 缓存
+.npm-cache/
