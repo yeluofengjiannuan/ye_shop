@@ -149,6 +149,8 @@
         p.status,
         p.create_time,
         p.update_time,
+        pi.id              AS image_id,
+        pi.product_id      AS image_product_id,
         pi.image_url,
         pi.sort            AS image_sort,
         pi.create_time      AS image_create_time,

@@ -8,7 +8,7 @@
         WHEN s.user_id = #{userId} THEN s.contact_id
         ELSE s.user_id
         END AS contactId,
-        COALESCE(u.nickname, a.nickname, '未知用户') AS contactNickname,
+         COALESCE(u.nickname, '未知用户') AS contactNickname,
         COALESCE(u.avatar, '/static/images/default-avatar.png') AS contactAvatar,
         s.last_msg_content AS lastMsgContent,
         s.last_msg_time AS lastMsgTime,
@@ -20,8 +20,6 @@
         chat_session s
         LEFT JOIN
         sys_user u ON u.id = (CASE WHEN s.user_id = #{userId} THEN s.contact_id ELSE s.user_id END)
-        LEFT JOIN
-        admin a ON a.id = (CASE WHEN s.user_id = #{userId} THEN s.contact_id ELSE s.user_id END)
         WHERE
         s.user_id = #{userId} OR s.contact_id = #{userId}
         ORDER BY
